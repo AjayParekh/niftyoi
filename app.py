@@ -116,31 +116,21 @@ def style_dominance_table(df, meta_df):
         side = meta["dominant_side"]
         strength = meta["strength"]
 
-        # High-contrast styling for both light and dark themes
-        row_bg = (
-            "background-color: rgba(250, 204, 21, 0.22); font-weight: 700;"
-            if is_atm
-            else "background-color: transparent;"
-        )
-        atm_ink = "#92400e" if is_atm else "inherit"
-        styles = [f"{row_bg} color: {atm_ink};"] * len(row)
-
-        if is_atm:
-            styles[0] = f"{row_bg} color: #78350f;"
-            styles[1] = f"{row_bg} color: #111827;"
-            styles[2] = f"{row_bg} color: #111827;"
+        atm_bg = "background-color: rgba(250, 204, 21, 0.18); font-weight: 700;"
+        base_style = atm_bg if is_atm else ""
+        styles = [base_style] * len(row)
 
         if side == "Balanced" or strength == "Neutral" or side == "Invalid":
-            dom_css = "color: #6b7280; font-weight: 600;"
+            dom_css = "color: #9ca3af; font-weight: 600;"
         elif side == "PE":
-            dom_css = "color: #15803d; font-weight: 700;"
+            dom_css = "color: #22c55e; font-weight: 700;"
         elif side == "CE":
-            dom_css = "color: #dc2626; font-weight: 700;"
+            dom_css = "color: #ef4444; font-weight: 700;"
         else:
             dom_css = "font-weight: 600;"
 
-        styles[3] = f"{row_bg} {dom_css}"
-        styles[4] = f"{row_bg} {dom_css}"
+        styles[3] = f"{base_style} {dom_css}".strip()
+        styles[4] = f"{base_style} {dom_css}".strip()
         return styles
 
     return df.style.apply(style_row, axis=1)
