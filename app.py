@@ -11,7 +11,7 @@ IST = pytz.timezone("Asia/Kolkata")
 
 st.set_page_config(
     page_title="NIFTY OI DOMINANCE",
-    layout="centered",
+    layout="wide",
     initial_sidebar_state="collapsed",
 )
 
@@ -19,19 +19,19 @@ st.markdown(
     """
     <style>
         .block-container {
-            max-width: 600px;
-            padding-top: 1.1rem;
-            padding-bottom: 1.5rem;
+            max-width: 1180px;
+            padding-top: 0.9rem;
+            padding-bottom: 1rem;
         }
         .header-row {
             display: flex;
             align-items: center;
             justify-content: space-between;
-            gap: 10px;
-            margin-bottom: 0.4rem;
+            gap: 8px;
+            margin-bottom: 0.25rem;
         }
         .title-text {
-            font-size: 1.3rem;
+            font-size: 1.2rem;
             font-weight: 800;
             letter-spacing: 0.03em;
             margin: 0;
@@ -40,38 +40,38 @@ st.markdown(
             background-color: rgba(22, 163, 74, 0.18);
             color: #22c55e;
             border: 1px solid rgba(34, 197, 94, 0.35);
-            font-size: 0.82rem;
+            font-size: 0.78rem;
             font-weight: 700;
-            padding: 0.3rem 0.75rem;
+            padding: 0.22rem 0.65rem;
             border-radius: 999px;
             white-space: nowrap;
         }
         .spot-price {
-            font-size: 2.35rem;
+            font-size: 2.15rem;
             font-weight: 800;
             color: #22c55e;
-            line-height: 1.15;
-            margin: 0.25rem 0 0.35rem 0;
+            line-height: 1.1;
+            margin: 0.15rem 0 0.25rem 0;
         }
         .meta-line {
-            font-size: 0.85rem;
+            font-size: 0.8rem;
             opacity: 0.78;
-            margin-bottom: 0.85rem;
+            margin-bottom: 0.6rem;
         }
         .step2-card {
             background-color: rgba(255, 255, 255, 0.04);
             border: 1px solid rgba(255, 255, 255, 0.12);
             border-radius: 12px;
-            padding: 14px 16px;
-            margin-top: 0.75rem;
+            padding: 12px 14px;
+            margin-top: 0.4rem;
         }
         .step2-title {
-            font-size: 0.82rem;
+            font-size: 0.76rem;
             font-weight: 700;
             letter-spacing: 0.04em;
             opacity: 0.75;
             text-transform: uppercase;
-            margin-bottom: 6px;
+            margin-bottom: 4px;
         }
     </style>
     """,
@@ -165,24 +165,25 @@ if auto_refresh:
 
 active_token = token_override.strip() if token_override.strip() else RAW_ACCESS_TOKEN
 
-# --- Step 1 Header ---
-st.markdown(
-    """
-    <div class="header-row">
-        <div class="title-text">NIFTY OI DOMINANCE</div>
-        <div class="live-badge">Live calculation</div>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
-
 try:
     expiries = get_cached_expiries(active_token)
 except UpstoxFetchError as err:
     st.error(f"Expiry Fetch Error: {err}")
     st.stop()
 
-selected_expiry = st.selectbox("Expiry", options=expiries, index=0)
+col_left, col_right = st.columns([1.35, 1.0], gap="large")
+
+with col_right:
+    st.markdown(
+        """
+        <div class="header-row">
+            <div class="title-text">NIFTY OI DOMINANCE</div>
+            <div class="live-badge">Live calculation</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    selected_expiry = st.selectbox("Expiry", options=expiries, index=0)
 
 try:
     spot_price, records = get_fetcher(active_token).fetch_option_chain_snapshot(selected_expiry)
@@ -195,63 +196,63 @@ except Exception as err:
     st.error(f"Unexpected Error: {err}")
     st.stop()
 
-st.markdown(f'<div class="spot-price">{spot_price:,.2f}</div>', unsafe_allow_html=True)
-st.markdown(
-    f'<div class="meta-line">Expiry: <b>{selected_expiry}</b> · ATM: <b>{atm_strike:,}</b> · OI in Lakhs · {now_ist}</div>',
-    unsafe_allow_html=True,
-)
+with col_right:
+    st.markdown(f'<div class="spot-price">{spot_price:,.2f}</div>', unsafe_allow_html=True)
+    st.markdown(
+        f'<div class="meta-line">Expiry: <b>{selected_expiry}</b> · ATM: <b>{atm_strike:,}</b> · OI in Lakhs · {now_ist}</div>',
+        unsafe_allow_html=True,
+    )
 
-# --- Step 1 Table (Unchanged Logic) ---
-st.dataframe(
-    style_dominance_table(display_df, meta_df),
-    use_container_width=True,
-    hide_index=True,
-    height=430,
-)
+    step2 = analyze_spot_level_and_walls(
+        spot_price=spot_price,
+        option_chain_records=records,
+        atm_strike=atm_strike,
+        step=50,
+        solid_ratio_thr=solid_ratio_thr,
+        watch_ratio_thr=3.50,
+        min_wall_oi_lakhs=min_wall_oi,
+    )
 
-# --- Step 2: Spot-Level Dominance Bias & Reversal Walls ---
-step2 = analyze_spot_level_and_walls(
-    spot_price=spot_price,
-    option_chain_records=records,
-    atm_strike=atm_strike,
-    step=50,
-    solid_ratio_thr=solid_ratio_thr,
-    watch_ratio_thr=3.50,
-    min_wall_oi_lakhs=min_wall_oi,
-)
+    sup = step2["support_wall"]
+    res = step2["resistance_wall"]
 
-sup = step2["support_wall"]
-res = step2["resistance_wall"]
+    sup_text = (
+        f"{sup['strike']:,} ({sup['ratio']:.2f}x PE · {sup['pe_oi']:.1f}L)"
+        if sup
+        else f"None ≥ {min_wall_oi:.0f}L"
+    )
+    res_text = (
+        f"{res['strike']:,} ({res['ratio']:.2f}x CE · {res['ce_oi']:.1f}L)"
+        if res
+        else f"None ≥ {min_wall_oi:.0f}L"
+    )
 
-sup_text = (
-    f"{sup['strike']:,} ({sup['ratio']:.2f}x PE · {sup['pe_oi']:.1f}L)"
-    if sup
-    else f"None ≥ {min_wall_oi:.0f}L"
-)
-res_text = (
-    f"{res['strike']:,} ({res['ratio']:.2f}x CE · {res['ce_oi']:.1f}L)"
-    if res
-    else f"None ≥ {min_wall_oi:.0f}L"
-)
-
-st.markdown(
-    f"""
-    <div class="step2-card">
-        <div class="step2-title">Step 2 · Spot-Level Bias &amp; Reversal Walls</div>
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-            <span style="font-size:1.15rem; font-weight:800; color:{step2['bias_color']};">
-                {step2['bias_label']} ({step2['bias_score']:+.1f})
-            </span>
-            <span style="font-size:0.8rem; opacity:0.75;">Min Wall OI: {min_wall_oi:.0f}L</span>
+    st.markdown(
+        f"""
+        <div class="step2-card">
+            <div class="step2-title">Step 2 · Spot-Level Bias &amp; Reversal Walls</div>
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+                <span style="font-size:1.05rem; font-weight:800; color:{step2['bias_color']};">
+                    {step2['bias_label']} ({step2['bias_score']:+.1f})
+                </span>
+                <span style="font-size:0.78rem; opacity:0.75;">Min OI: {min_wall_oi:.0f}L</span>
+            </div>
+            <div style="margin-top:8px; font-size:0.86rem; line-height:1.55;">
+                <div>🟢 <b>Support Wall:</b> {sup_text}</div>
+                <div>🔴 <b>Resistance Wall:</b> {res_text}</div>
+            </div>
+            <div style="margin-top:7px; font-size:0.8rem; opacity:0.85;">
+                📌 {step2['action_note']}
+            </div>
         </div>
-        <div style="margin-top:10px; font-size:0.9rem; line-height:1.6;">
-            <div>🟢 <b>Support Wall (Bounce Zone):</b> {sup_text}</div>
-            <div>🔴 <b>Resistance Wall (Rejection Zone):</b> {res_text}</div>
-        </div>
-        <div style="margin-top:8px; font-size:0.84rem; opacity:0.85;">
-            📌 {step2['action_note']}
-        </div>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
+        """,
+        unsafe_allow_html=True,
+    )
+
+with col_left:
+    st.dataframe(
+        style_dominance_table(display_df, meta_df),
+        use_container_width=True,
+        hide_index=True,
+        height=430,
+    )
