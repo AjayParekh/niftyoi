@@ -18,8 +18,8 @@ st.markdown(
     """
     <style>
         .block-container {
-            max-width: 560px;
-            padding-top: 1.2rem;
+            max-width: 580px;
+            padding-top: 1.1rem;
             padding-bottom: 1.5rem;
         }
         .header-row {
@@ -27,34 +27,34 @@ st.markdown(
             align-items: center;
             justify-content: space-between;
             gap: 10px;
-            margin-bottom: 0.35rem;
+            margin-bottom: 0.4rem;
         }
         .title-text {
-            font-size: 1.25rem;
+            font-size: 1.3rem;
             font-weight: 800;
             letter-spacing: 0.03em;
-            color: #1f2937;
             margin: 0;
         }
         .live-badge {
-            background-color: #dcfce7;
-            color: #15803d;
-            font-size: 0.85rem;
+            background-color: rgba(22, 163, 74, 0.18);
+            color: #22c55e;
+            border: 1px solid rgba(34, 197, 94, 0.35);
+            font-size: 0.82rem;
             font-weight: 700;
-            padding: 0.35rem 0.75rem;
+            padding: 0.3rem 0.75rem;
             border-radius: 999px;
             white-space: nowrap;
         }
         .spot-price {
             font-size: 2.35rem;
             font-weight: 800;
-            color: #16a34a;
+            color: #22c55e;
             line-height: 1.15;
             margin: 0.25rem 0 0.35rem 0;
         }
         .meta-line {
             font-size: 0.85rem;
-            color: #6b7280;
+            opacity: 0.78;
             margin-bottom: 0.85rem;
         }
     </style>
@@ -80,20 +80,27 @@ def style_dominance_table(df, meta_df):
         side = meta["dominant_side"]
         strength = meta["strength"]
 
-        row_bg = "background-color: #f3f4f6; font-weight: 700;" if is_atm else "background-color: transparent;"
+        # Subtle highlight on ATM row that works cleanly on both dark and light themes
+        row_bg = (
+            "background-color: rgba(250, 204, 21, 0.14); font-weight: 700;"
+            if is_atm
+            else "background-color: transparent;"
+        )
         styles = [row_bg] * len(row)
 
         if is_atm:
-            styles[0] = f"{row_bg} color: #111827;"
+            styles[0] = f"{row_bg} color: #facc15;"
+            styles[1] = f"{row_bg} color: #f9fafb;"
+            styles[2] = f"{row_bg} color: #f9fafb;"
 
         if side == "Balanced" or strength == "Neutral" or side == "Invalid":
-            dom_css = "color: #6b7280; font-weight: 600;"
+            dom_css = "color: #9ca3af; font-weight: 600;"
         elif side == "PE":
-            dom_css = "color: #16a34a; font-weight: 700;"
+            dom_css = "color: #22c55e; font-weight: 700;"
         elif side == "CE":
-            dom_css = "color: #dc2626; font-weight: 700;"
+            dom_css = "color: #ef4444; font-weight: 700;"
         else:
-            dom_css = "color: #374151;"
+            dom_css = "font-weight: 600;"
 
         styles[3] = f"{row_bg} {dom_css}"
         styles[4] = f"{row_bg} {dom_css}"
