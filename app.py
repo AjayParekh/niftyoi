@@ -6,6 +6,7 @@ from streamlit_autorefresh import st_autorefresh
 from data_fetcher import RAW_ACCESS_TOKEN, UpstoxFetchError, UpstoxNiftyFetcher
 from dominance_engine import build_dominance_table
 from step2_level_analyzer import analyze_spot_level_and_walls
+from step3_alert_engine import evaluate_wall_alerts
 
 IST = pytz.timezone("Asia/Kolkata")
 
@@ -19,9 +20,9 @@ st.markdown(
     """
     <style>
         .block-container {
-            max-width: 1180px;
-            padding-top: 0.9rem;
-            padding-bottom: 1rem;
+            max-width: 1200px;
+            padding-top: 0.85rem;
+            padding-bottom: 1.2rem;
         }
         .header-row {
             display: flex;
@@ -72,6 +73,15 @@ st.markdown(
             opacity: 0.75;
             text-transform: uppercase;
             margin-bottom: 4px;
+        }
+        .alert-card {
+            background-color: rgba(255, 255, 255, 0.04);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            border-left-width: 4px;
+            border-radius: 10px;
+            padding: 10px 12px;
+            margin-top: 0.5rem;
+            font-size: 0.84rem;
         }
     </style>
     """,
@@ -124,6 +134,11 @@ def style_dominance_table(df, meta_df):
     return df.style.apply(style_row, axis=1)
 
 
+if "step3_alert_history" not in st.session_state:
+    st.session_state.step3_alert_history = []
+if "step3_last_seen_ids" not in st.session_state:
+    st.session_state.step3_last_seen_ids = set()
+
 # --- Sidebar Settings ---
 with st.sidebar:
     st.subheader("Step 1: Refresh & Token")
@@ -157,11 +172,49 @@ with st.sidebar:
         max_value=500.0,
         value=25.0,
         step=5.0,
-        help="Filters out thin-OI strikes so weak levels don't pose as solid walls.",
     )
 
+    st.markdown("---")
+    st.subheader("Step 3: Configurable Alert Rules")
+    step3_enabled = st.toggle("Enable Step 3 Alerts", value=True)
+    alert_min_ratio = st.number_input(
+        "Alert Min Ratio (x)",
+        min_value=3.0,
+        max_value=20.0,
+        value=5.0,
+        step=0.25,
+    )
+    alert_proximity_pts = st.number_input(
+        "Spot Proximity to Wall (pts)",
+        min_value=5.0,
+        max_value=200.0,
+        value=35.0,
+        step=5.0,
+    )
+    req_oi_filter = st.checkbox("Require Min Wall OI (from Step 2)", value=True)
+    req_proximity = st.checkbox("Require Spot Proximity Check", value=True)
+
+    st.markdown("**Configurable Premium Zones (Reference)**")
+    c_p1, c_p2 = st.columns(2)
+    primary_buy = c_p1.number_input("Primary Buy ~", min_value=1.0, max_value=500.0, value=32.0, step=1.0)
+    primary_tgt = c_p2.number_input("Primary Target ~", min_value=1.0, max_value=1000.0, value=100.0, step=5.0)
+    c_s1, c_s2 = st.columns(2)
+    sec_buy = c_s1.number_input("Secondary Buy ~", min_value=1.0, max_value=500.0, value=11.0, step=1.0)
+    sec_tgt = c_s2.number_input("Secondary Target ~", min_value=1.0, max_value=1000.0, value=50.0, step=5.0)
+
+    use_prem_filter = st.checkbox(
+        "Filter by Option LTP matching Buy Zone",
+        value=False,
+        help="Optional filter when option LTP is present in chain data.",
+    )
+    prem_tol = st.number_input("LTP Zone Tolerance (±)", min_value=0.5, max_value=50.0, value=3.0, step=0.5)
+
+    if st.button("Clear Alert Log"):
+        st.session_state.step3_alert_history = []
+        st.session_state.step3_last_seen_ids = set()
+
 if auto_refresh:
-    st_autorefresh(interval=int(refresh_sec * 1000), key="nifty_oi_step2_refresh")
+    st_autorefresh(interval=int(refresh_sec * 1000), key="nifty_oi_step3_refresh")
 
 active_token = token_override.strip() if token_override.strip() else RAW_ACCESS_TOKEN
 
@@ -171,7 +224,7 @@ except UpstoxFetchError as err:
     st.error(f"Expiry Fetch Error: {err}")
     st.stop()
 
-col_left, col_right = st.columns([1.35, 1.0], gap="large")
+col_left, col_right = st.columns([1.32, 1.0], gap="large")
 
 with col_right:
     st.markdown(
@@ -196,6 +249,40 @@ except Exception as err:
     st.error(f"Unexpected Error: {err}")
     st.stop()
 
+step2 = analyze_spot_level_and_walls(
+    spot_price=spot_price,
+    option_chain_records=records,
+    atm_strike=atm_strike,
+    step=50,
+    solid_ratio_thr=solid_ratio_thr,
+    watch_ratio_thr=3.50,
+    min_wall_oi_lakhs=min_wall_oi,
+)
+
+active_alerts = []
+if step3_enabled:
+    active_alerts = evaluate_wall_alerts(
+        spot_price=spot_price,
+        option_chain_records=records,
+        atm_strike=atm_strike,
+        step=50,
+        min_ratio=alert_min_ratio,
+        min_wall_oi_lakhs=min_wall_oi,
+        proximity_pts=alert_proximity_pts,
+        require_oi_filter=req_oi_filter,
+        require_proximity=req_proximity,
+        primary_buy_zone=primary_buy,
+        primary_target_zone=primary_target_zone if "primary_target_zone" in locals() else primary_tgt,
+        secondary_buy_zone=sec_buy,
+        secondary_target_zone=sec_tgt,
+        use_premium_filter=use_prem_filter,
+        premium_tolerance=prem_tol,
+    )
+    for al in active_alerts:
+        if al["id"] not in st.session_state.step3_last_seen_ids:
+            st.session_state.step3_last_seen_ids.add(al["id"])
+            st.session_state.step3_alert_history.append(al)
+
 with col_right:
     st.markdown(f'<div class="spot-price">{spot_price:,.2f}</div>', unsafe_allow_html=True)
     st.markdown(
@@ -203,19 +290,8 @@ with col_right:
         unsafe_allow_html=True,
     )
 
-    step2 = analyze_spot_level_and_walls(
-        spot_price=spot_price,
-        option_chain_records=records,
-        atm_strike=atm_strike,
-        step=50,
-        solid_ratio_thr=solid_ratio_thr,
-        watch_ratio_thr=3.50,
-        min_wall_oi_lakhs=min_wall_oi,
-    )
-
     sup = step2["support_wall"]
     res = step2["resistance_wall"]
-
     sup_text = (
         f"{sup['strike']:,} ({sup['ratio']:.2f}x PE · {sup['pe_oi']:.1f}L)"
         if sup
@@ -249,6 +325,31 @@ with col_right:
         unsafe_allow_html=True,
     )
 
+    if step3_enabled:
+        st.markdown('<div class="step2-title" style="margin-top:12px;">Step 3 · Active Wall Alerts</div>', unsafe_allow_html=True)
+        if active_alerts:
+            for al in active_alerts:
+                st.markdown(
+                    f"""
+                    <div class="alert-card" style="border-left-color:{al['color']};">
+                        <div style="font-weight:800; color:{al['color']};">
+                            {al['direction']} @ {al['strike']:,} ({al['ratio_text']} · {al['oi_text']})
+                        </div>
+                        <div style="margin-top:3px; opacity:0.85;">
+                            Distance: <b>{al['dist_text']}</b> · {al['time']}
+                        </div>
+                        <div style="margin-top:4px; font-size:0.8rem; opacity:0.9;">
+                            {al['plan_text']}
+                        </div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+        else:
+            st.caption(
+                f"No active alerts matching ≥ {alert_min_ratio:.2f}x within {alert_proximity_pts:.0f} pts."
+            )
+
 with col_left:
     st.dataframe(
         style_dominance_table(display_df, meta_df),
@@ -256,3 +357,10 @@ with col_left:
         hide_index=True,
         height=430,
     )
+    if step3_enabled and st.session_state.step3_alert_history:
+        with st.expander(f"Session Alert Log ({len(st.session_state.step3_alert_history)})", expanded=False):
+            for item in reversed(st.session_state.step3_alert_history[-25:]):
+                st.markdown(
+                    f"**{item['time']}** — `{item['direction']}` @ **{item['strike']:,}** "
+                    f"({item['ratio_text']}, {item['oi_text']}) · {item['plan_text']}"
+                )
