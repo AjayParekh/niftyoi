@@ -39,8 +39,8 @@ st.markdown(
         }
         .live-badge {
             background-color: rgba(22, 163, 74, 0.18);
-            color: #22c55e;
-            border: 1px solid rgba(34, 197, 94, 0.35);
+            color: #15803d;
+            border: 1px solid rgba(21, 128, 61, 0.35);
             font-size: 0.78rem;
             font-weight: 700;
             padding: 0.22rem 0.65rem;
@@ -50,18 +50,18 @@ st.markdown(
         .spot-price {
             font-size: 2.15rem;
             font-weight: 800;
-            color: #22c55e;
+            color: #16a34a;
             line-height: 1.1;
             margin: 0.15rem 0 0.25rem 0;
         }
         .meta-line {
             font-size: 0.8rem;
-            opacity: 0.78;
+            opacity: 0.8;
             margin-bottom: 0.6rem;
         }
         .step2-card {
-            background-color: rgba(255, 255, 255, 0.04);
-            border: 1px solid rgba(255, 255, 255, 0.12);
+            background-color: rgba(128, 128, 128, 0.07);
+            border: 1px solid rgba(128, 128, 128, 0.22);
             border-radius: 12px;
             padding: 12px 14px;
             margin-top: 0.4rem;
@@ -70,18 +70,28 @@ st.markdown(
             font-size: 0.76rem;
             font-weight: 700;
             letter-spacing: 0.04em;
-            opacity: 0.75;
+            opacity: 0.8;
             text-transform: uppercase;
             margin-bottom: 4px;
         }
         .alert-card {
-            background-color: rgba(255, 255, 255, 0.04);
-            border: 1px solid rgba(255, 255, 255, 0.12);
+            background-color: rgba(128, 128, 128, 0.07);
+            border: 1px solid rgba(128, 128, 128, 0.22);
             border-left-width: 4px;
             border-radius: 10px;
             padding: 10px 12px;
             margin-top: 0.5rem;
             font-size: 0.84rem;
+        }
+        @media (max-width: 640px) {
+            .block-container {
+                padding-left: 0.65rem !important;
+                padding-right: 0.65rem !important;
+                padding-top: 0.6rem !important;
+            }
+            .spot-price {
+                font-size: 1.85rem;
+            }
         }
     </style>
     """,
@@ -106,24 +116,26 @@ def style_dominance_table(df, meta_df):
         side = meta["dominant_side"]
         strength = meta["strength"]
 
+        # High-contrast styling for both light and dark themes
         row_bg = (
-            "background-color: rgba(250, 204, 21, 0.14); font-weight: 700;"
+            "background-color: rgba(250, 204, 21, 0.22); font-weight: 700;"
             if is_atm
             else "background-color: transparent;"
         )
-        styles = [row_bg] * len(row)
+        atm_ink = "#92400e" if is_atm else "inherit"
+        styles = [f"{row_bg} color: {atm_ink};"] * len(row)
 
         if is_atm:
-            styles[0] = f"{row_bg} color: #facc15;"
-            styles[1] = f"{row_bg} color: #f9fafb;"
-            styles[2] = f"{row_bg} color: #f9fafb;"
+            styles[0] = f"{row_bg} color: #78350f;"
+            styles[1] = f"{row_bg} color: #111827;"
+            styles[2] = f"{row_bg} color: #111827;"
 
         if side == "Balanced" or strength == "Neutral" or side == "Invalid":
-            dom_css = "color: #9ca3af; font-weight: 600;"
+            dom_css = "color: #6b7280; font-weight: 600;"
         elif side == "PE":
-            dom_css = "color: #22c55e; font-weight: 700;"
+            dom_css = "color: #15803d; font-weight: 700;"
         elif side == "CE":
-            dom_css = "color: #ef4444; font-weight: 700;"
+            dom_css = "color: #dc2626; font-weight: 700;"
         else:
             dom_css = "font-weight: 600;"
 
@@ -224,7 +236,7 @@ except UpstoxFetchError as err:
     st.error(f"Expiry Fetch Error: {err}")
     st.stop()
 
-col_left, col_right = st.columns([1.32, 1.0], gap="large")
+col_left, col_right = st.columns([1.35, 1.0], gap="large")
 
 with col_right:
     st.markdown(
@@ -272,7 +284,7 @@ if step3_enabled:
         require_oi_filter=req_oi_filter,
         require_proximity=req_proximity,
         primary_buy_zone=primary_buy,
-        primary_target_zone=primary_target_zone if "primary_target_zone" in locals() else primary_tgt,
+        primary_target_zone=primary_tgt,
         secondary_buy_zone=sec_buy,
         secondary_target_zone=sec_tgt,
         use_premium_filter=use_prem_filter,
@@ -356,6 +368,13 @@ with col_left:
         use_container_width=True,
         hide_index=True,
         height=430,
+        column_config={
+            "Strike": st.column_config.TextColumn("Strike", width="small"),
+            "CE OI": st.column_config.TextColumn("CE OI", width="small"),
+            "PE OI": st.column_config.TextColumn("PE OI", width="small"),
+            "Ratio": st.column_config.TextColumn("Ratio", width="small"),
+            "Dominance Strength": st.column_config.TextColumn("Dominance Strength", width="medium"),
+        },
     )
     if step3_enabled and st.session_state.step3_alert_history:
         with st.expander(f"Session Alert Log ({len(st.session_state.step3_alert_history)})", expanded=False):
