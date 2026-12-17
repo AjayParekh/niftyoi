@@ -34,6 +34,15 @@ def normalize_auth_header(token_value: Optional[str]) -> str:
     return f"Bearer {cleaned}"
 
 
+def _calc_change_oi(market_data: Dict) -> Optional[float]:
+    """Compute Change in OI from Upstox option chain market_data."""
+    oi = market_data.get("oi")
+    prev_oi = market_data.get("prev_oi")
+    if oi is None or prev_oi is None:
+        return None
+    return float(oi) - float(prev_oi)
+
+
 class UpstoxNiftyFetcher:
     def __init__(self, access_token: Optional[str] = None, timeout: int = 8):
         auth_header = normalize_auth_header(access_token or RAW_ACCESS_TOKEN)
@@ -125,7 +134,7 @@ class UpstoxNiftyFetcher:
     def fetch_option_chain_snapshot(self, expiry_date: str) -> Tuple[float, List[Dict]]:
         """
         Fetch Nifty 50 option chain for a single expiry and return (spot_price, records).
-        Uses the same snapshot for CE OI and PE OI so both share the same expiry & timestamp.
+        Includes both Total OI (ce_oi, pe_oi) and Change in OI (ce_change_oi, pe_change_oi).
         """
         payload = self._get_json(
             "/option/chain",
@@ -159,6 +168,8 @@ class UpstoxNiftyFetcher:
                     "expiry": expiry_date,
                     "ce_oi": call_market.get("oi"),
                     "pe_oi": put_market.get("oi"),
+                    "ce_change_oi": _calc_change_oi(call_market),
+                    "pe_change_oi": _calc_change_oi(put_market),
                 }
             )
 
