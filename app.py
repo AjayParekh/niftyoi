@@ -20,7 +20,7 @@ st.markdown(
     """
     <style>
         .block-container {
-            max-width: 1200px;
+            max-width: 1440px;
             padding-top: 0.85rem;
             padding-bottom: 1.2rem;
         }
@@ -109,28 +109,35 @@ def get_cached_expiries(token: str):
     return get_fetcher(token).fetch_expiries()
 
 
+def _dom_color_css(side: str, strength: str) -> str:
+    if side == "Balanced" or strength in ("Neutral", "N/A", "Both Unwinding") or side == "Invalid":
+        return "color: #9ca3af; font-weight: 600;"
+    if side == "PE":
+        return "color: #22c55e; font-weight: 700;"
+    if side == "CE":
+        return "color: #ef4444; font-weight: 700;"
+    return "font-weight: 600;"
+
+
 def style_dominance_table(df, meta_df):
     def style_row(row):
         meta = meta_df.iloc[row.name]
         is_atm = bool(meta["is_atm"])
-        side = meta["dominant_side"]
-        strength = meta["strength"]
 
         atm_bg = "background-color: rgba(250, 204, 21, 0.18); font-weight: 700;"
         base_style = atm_bg if is_atm else ""
         styles = [base_style] * len(row)
 
-        if side == "Balanced" or strength == "Neutral" or side == "Invalid":
-            dom_css = "color: #9ca3af; font-weight: 600;"
-        elif side == "PE":
-            dom_css = "color: #22c55e; font-weight: 700;"
-        elif side == "CE":
-            dom_css = "color: #ef4444; font-weight: 700;"
-        else:
-            dom_css = "font-weight: 600;"
+        oi_css = _dom_color_css(meta["dominant_side"], meta["strength"])
+        chg_css = _dom_color_css(meta["chg_dominant_side"], meta["chg_strength"])
 
-        styles[3] = f"{base_style} {dom_css}".strip()
-        styles[4] = f"{base_style} {dom_css}".strip()
+        # OI Ratio (col 5), OI Strength (col 6)
+        styles[5] = f"{base_style} {oi_css}".strip()
+        styles[6] = f"{base_style} {oi_css}".strip()
+
+        # ΔOI Ratio (col 7), ΔOI Strength (col 8)
+        styles[7] = f"{base_style} {chg_css}".strip()
+        styles[8] = f"{base_style} {chg_css}".strip()
         return styles
 
     return df.style.apply(style_row, axis=1)
@@ -226,7 +233,7 @@ except UpstoxFetchError as err:
     st.error(f"Expiry Fetch Error: {err}")
     st.stop()
 
-col_left, col_right = st.columns([1.35, 1.0], gap="large")
+col_left, col_right = st.columns([1.95, 1.0], gap="large")
 
 with col_right:
     st.markdown(
@@ -288,7 +295,7 @@ if step3_enabled:
 with col_right:
     st.markdown(f'<div class="spot-price">{spot_price:,.2f}</div>', unsafe_allow_html=True)
     st.markdown(
-        f'<div class="meta-line">Expiry: <b>{selected_expiry}</b> · ATM: <b>{atm_strike:,}</b> · OI in Lakhs · {now_ist}</div>',
+        f'<div class="meta-line">Expiry: <b>{selected_expiry}</b> · ATM: <b>{atm_strike:,}</b> · OI &amp; ΔOI in Lakhs · {now_ist}</div>',
         unsafe_allow_html=True,
     )
 
@@ -358,13 +365,6 @@ with col_left:
         use_container_width=True,
         hide_index=True,
         height=430,
-        column_config={
-            "Strike": st.column_config.TextColumn("Strike", width="small"),
-            "CE OI": st.column_config.TextColumn("CE OI", width="small"),
-            "PE OI": st.column_config.TextColumn("PE OI", width="small"),
-            "Ratio": st.column_config.TextColumn("Ratio", width="small"),
-            "Dominance Strength": st.column_config.TextColumn("Dominance Strength", width="medium"),
-        },
     )
     if step3_enabled and st.session_state.step3_alert_history:
         with st.expander(f"Session Alert Log ({len(st.session_state.step3_alert_history)})", expanded=False):
