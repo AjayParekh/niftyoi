@@ -61,7 +61,7 @@ def analyze_spot_level_and_walls(
         if r.get("strike_price") is not None
     }
 
-    strikes = [atm_strike + (i * step) for i in range(-6, 7)]
+    strikes = [atm_strike + (i * step) for i in range(-5, 6)]
     support_candidates = []
     resistance_candidates = []
     bias_score = 0.0
@@ -203,7 +203,6 @@ def analyze_zone_pressure(
         pe_share = 50.0
         ce_share = 50.0
 
-    # Unwinding context when one or both legs are negative
     unwind_parts = []
     if ladder_pe < 0:
         unwind_parts.append(f"PE unwind {ladder_pe:.1f}L")
