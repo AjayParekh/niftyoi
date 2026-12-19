@@ -134,11 +134,8 @@ def style_dominance_table(df, meta_df):
         oi_css = _dom_color_css(meta["dominant_side"], meta["strength"])
         chg_css = _dom_color_css(meta["chg_dominant_side"], meta["chg_strength"])
 
-        # OI Ratio (col 5), OI Strength (col 6)
         styles[5] = f"{base_style} {oi_css}".strip()
         styles[6] = f"{base_style} {oi_css}".strip()
-
-        # ΔOI Ratio (col 7), ΔOI Strength (col 8)
         styles[7] = f"{base_style} {chg_css}".strip()
         styles[8] = f"{base_style} {chg_css}".strip()
         return styles
@@ -151,7 +148,6 @@ if "step3_alert_history" not in st.session_state:
 if "step3_last_seen_ids" not in st.session_state:
     st.session_state.step3_last_seen_ids = set()
 
-# --- Sidebar Settings ---
 with st.sidebar:
     st.subheader("Step 1: Refresh & Token")
     token_override = st.text_input(
