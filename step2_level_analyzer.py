@@ -1,146 +1,147 @@
+import math
 from typing import Dict, List, Optional
 
 LAKH_DIVISOR = 100_000.0
 
 
-def analyze_spot_level_and_walls(
-    spot_price: float,
+def _to_lakhs(val: Optional[float]) -> float:
+    if val is None:
+        return 0.0
+    try:
+        f = float(val)
+    except (TypeError, ValueError):
+        return 0.0
+    return 0.0 if math.isnan(f) or math.isinf(f) else f / LAKH_DIVISOR
+
+
+def analyze_zone_pressure(
     option_chain_records: List[Dict],
     atm_strike: int,
     step: int = 50,
-    solid_ratio_thr: float = 5.00,
-    watch_ratio_thr: float = 3.50,
-    min_wall_oi_lakhs: float = 25.0,
-    window_strikes: int = 5,
+    flow_share_threshold: float = 60.0,
+    battle_ratio_threshold: float = 1.50,
+    support_wall: Optional[Dict] = None,
+    resistance_wall: Optional[Dict] = None,
 ) -> Dict[str, object]:
     """
-    Step 2 Layer (read-only on top of Step 1 data):
-    - Identifies solid/strong Support (PE) below spot & Resistance (CE) above spot
-      filtering out thin-OI traps via `min_wall_oi_lakhs`.
-    - Computes a distance-weighted Spot Dominance Score (-100 CE/Bearish to +100 PE/Bullish).
+    Compute Ladder Flow (ATM ± 5), Battle Zone Pressure (ATM ± 1),
+    flow share %, and intraday wall-defense context using ΔOI alongside OI walls.
     """
-    target_strikes = {
-        atm_strike + (i * step) for i in range(-window_strikes, window_strikes + 1)
+    by_strike = {
+        int(round(float(r["strike_price"]))): r
+        for r in option_chain_records
+        if r.get("strike_price") is not None
     }
 
-    rows = []
-    for item in option_chain_records:
-        raw_strike = item.get("strike_price")
-        if raw_strike is None:
-            continue
-        strike = int(round(float(raw_strike)))
-        if strike not in target_strikes:
-            continue
+    ladder_strikes = [atm_strike + (i * step) for i in range(-5, 6)]
+    battle_strikes = [atm_strike - step, atm_strike, atm_strike + step]
 
-        ce_l = float(item.get("ce_oi") or 0) / LAKH_DIVISOR
-        pe_l = float(item.get("pe_oi") or 0) / LAKH_DIVISOR
+    def sum_delta(strikes: List[int]):
+        pe_sum = 0.0
+        ce_sum = 0.0
+        for s in strikes:
+            row = by_strike.get(s)
+            if not row:
+                continue
+            pe_sum += _to_lakhs(row.get("pe_change_oi"))
+            ce_sum += _to_lakhs(row.get("ce_change_oi"))
+        return pe_sum, ce_sum
 
-        if ce_l <= 0 and pe_l <= 0:
-            continue
+    ladder_pe, ladder_ce = sum_delta(ladder_strikes)
+    battle_pe, battle_ce = sum_delta(battle_strikes)
 
-        if pe_l > ce_l:
-            ratio = (pe_l / ce_l) if ce_l > 0 else float("inf")
-            side = "PE"
-            dom_oi = pe_l
-        elif ce_l > pe_l:
-            ratio = (ce_l / pe_l) if pe_l > 0 else float("inf")
-            side = "CE"
-            dom_oi = ce_l
-        else:
-            ratio = 1.0
-            side = "Balanced"
-            dom_oi = pe_l
+    # Flow share (%) using positive buildup magnitudes so unwinding doesn't distort share
+    pos_pe = max(ladder_pe, 0.0)
+    pos_ce = max(ladder_ce, 0.0)
+    pos_total = pos_pe + pos_ce
 
-        rows.append(
-            {
-                "strike": strike,
-                "ce_oi": ce_l,
-                "pe_oi": pe_l,
-                "ratio": ratio,
-                "side": side,
-                "dom_oi": dom_oi,
-                "dist_pts": round(strike - spot_price, 2),
-            }
-        )
-
-    rows.sort(key=lambda r: r["strike"])
-
-    # 1. Find nearest qualified Support Wall (PE dominant, at or below spot)
-    support_wall: Optional[Dict] = None
-    pe_candidates = [
-        r
-        for r in rows
-        if r["strike"] <= atm_strike
-        and r["side"] == "PE"
-        and r["ratio"] >= watch_ratio_thr
-        and r["dom_oi"] >= min_wall_oi_lakhs
-    ]
-    if pe_candidates:
-        # Prefer solid walls (>= solid_ratio_thr) closest to spot, else strongest watch wall
-        solid_pe = [r for r in pe_candidates if r["ratio"] >= solid_ratio_thr]
-        pool = solid_pe if solid_pe else pe_candidates
-        support_wall = max(pool, key=lambda r: r["strike"])
-
-    # 2. Find nearest qualified Resistance Wall (CE dominant, at or above spot)
-    resistance_wall: Optional[Dict] = None
-    ce_candidates = [
-        r
-        for r in rows
-        if r["strike"] >= atm_strike
-        and r["side"] == "CE"
-        and r["ratio"] >= watch_ratio_thr
-        and r["dom_oi"] >= min_wall_oi_lakhs
-    ]
-    if ce_candidates:
-        solid_ce = [r for r in ce_candidates if r["ratio"] >= solid_ratio_thr]
-        pool = solid_ce if solid_ce else ce_candidates
-        resistance_wall = min(pool, key=lambda r: r["strike"])
-
-    # 3. Distance-weighted Dominance Bias Score around current Spot (-100 to +100)
-    weighted_pe = 0.0
-    weighted_ce = 0.0
-    for r in rows:
-        strike_steps = abs(r["strike"] - atm_strike) / step
-        weight = 1.0 / (1.0 + strike_steps)
-        weighted_pe += r["pe_oi"] * weight
-        weighted_ce += r["ce_oi"] * weight
-
-    total_weighted = weighted_pe + weighted_ce
-    if total_weighted > 0:
-        bias_score = round(((weighted_pe - weighted_ce) / total_weighted) * 100.0, 1)
+    if pos_total > 0:
+        pe_share = (pos_pe / pos_total) * 100.0
+        ce_share = (pos_ce / pos_total) * 100.0
     else:
-        bias_score = 0.0
+        pe_share = 50.0
+        ce_share = 50.0
 
-    # 4. Directional Read & Reversal Context
-    if bias_score >= 20:
-        bias_label = "BULLISH SUPPORT EDGE"
-        bias_color = "#22c55e"
-    elif bias_score <= -20:
-        bias_label = "BEARISH RESISTANCE EDGE"
-        bias_color = "#ef4444"
+    if ladder_pe > ladder_ce and ladder_ce > 0:
+        ladder_ratio_text = f"{ladder_pe / ladder_ce:.2f}x PE"
+    elif ladder_ce > ladder_pe and ladder_pe > 0:
+        ladder_ratio_text = f"{ladder_ce / ladder_pe:.2f}x CE"
+    elif ladder_pe > 0 and ladder_ce <= 0:
+        ladder_ratio_text = "Max PE"
+    elif ladder_ce > 0 and ladder_pe <= 0:
+        ladder_ratio_text = "Max CE"
     else:
-        bias_label = "BALANCED / RANGE-BOUND"
-        bias_color = "#9ca3af"
+        ladder_ratio_text = "Balanced"
 
-    # Check proximity to walls (within 40 points)
-    action_note = "Spot is mid-range between walls — wait for arrival at Support or Resistance."
-    if resistance_wall and 0 <= (resistance_wall["strike"] - spot_price) <= 40:
-        action_note = (
-            f"Near CE Wall {resistance_wall['strike']:,} ({resistance_wall['ratio']:.2f}x CE, "
-            f"{resistance_wall['dom_oi']:.1f}L) — watch for upside rejection if ratio holds."
-        )
-    elif support_wall and 0 <= (spot_price - support_wall["strike"]) <= 40:
-        action_note = (
-            f"Near PE Wall {support_wall['strike']:,} ({support_wall['ratio']:.2f}x PE, "
-            f"{support_wall['dom_oi']:.1f}L) — watch for downside bounce if ratio holds."
-        )
+    if battle_pe > battle_ce and battle_ce > 0:
+        battle_ratio = battle_pe / battle_ce
+        battle_side = "PE"
+        battle_ratio_text = f"{battle_ratio:.2f}x PE"
+    elif battle_ce > battle_pe and battle_pe > 0:
+        battle_ratio = battle_ce / battle_pe
+        battle_side = "CE"
+        battle_ratio_text = f"{battle_ratio:.2f}x CE"
+    elif battle_pe > 0 and battle_ce <= 0:
+        battle_ratio = float("inf")
+        battle_side = "PE"
+        battle_ratio_text = "Max PE"
+    elif battle_ce > 0 and battle_pe <= 0:
+        battle_ratio = float("inf")
+        battle_side = "CE"
+        battle_ratio_text = "Max CE"
+    else:
+        battle_ratio = 1.0
+        battle_side = "Balanced"
+        battle_ratio_text = "1.00x"
+
+    bullish_ladder = pe_share >= flow_share_threshold
+    bearish_ladder = ce_share >= flow_share_threshold
+    bullish_battle = battle_side == "PE" and battle_ratio >= battle_ratio_threshold
+    bearish_battle = battle_side == "CE" and battle_ratio >= battle_ratio_threshold
+
+    if bullish_ladder and bullish_battle:
+        regime = "BULLISH ACCUMULATION"
+        verdict = "BULLISH BUY-ON-DIP BIAS"
+        note = "Strong underlying PE flow; avoid waiting for a deep bottom."
+        color = "#22c55e"
+        bar_pct = pe_share
+    elif bearish_ladder and bearish_battle:
+        regime = "BEARISH DISTRIBUTION"
+        verdict = "BEARISH SELL-ON-RISE BIAS"
+        note = "Heavy CE flow; watch for rejections rather than bottom-fishing CE."
+        color = "#ef4444"
+        bar_pct = ce_share
+    else:
+        regime = "MIXED / CHOP FLOW"
+        verdict = "CHOP / NO EDGE"
+        note = "Ladder and Battle Zone are not aligned; protect morning profits."
+        color = "#eab308"
+        bar_pct = max(pe_share, ce_share)
+
+    def wall_delta_note(wall: Optional[Dict], side_key: str) -> str:
+        if not wall:
+            return ""
+        row = by_strike.get(int(wall["strike"]))
+        if not row:
+            return ""
+        d_val = _to_lakhs(row.get(side_key))
+        status = "Defending (+ΔOI)" if d_val > 0 else ("Unwinding (-ΔOI)" if d_val < 0 else "Flat")
+        return f" · Intraday ΔOI {d_val:+.1f}L ({status})"
 
     return {
-        "bias_score": bias_score,
-        "bias_label": bias_label,
-        "bias_color": bias_color,
-        "support_wall": support_wall,
-        "resistance_wall": resistance_wall,
-        "action_note": action_note,
-        "min_wall_oi_lakhs": min_wall_oi_lakhs,
+        "regime": regime,
+        "verdict": verdict,
+        "note": note,
+        "color": color,
+        "pe_share": pe_share,
+        "ce_share": ce_share,
+        "bar_pct": round(bar_pct, 1),
+        "ladder_pe": ladder_pe,
+        "ladder_ce": ladder_ce,
+        "ladder_ratio_text": ladder_ratio_text,
+        "battle_pe": battle_pe,
+        "battle_ce": battle_ce,
+        "battle_ratio_text": battle_ratio_text,
+        "support_delta_note": wall_delta_note(support_wall, "pe_change_oi"),
+        "resistance_delta_note": wall_delta_note(resistance_wall, "ce_change_oi"),
     }
