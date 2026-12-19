@@ -5,7 +5,7 @@ from streamlit_autorefresh import st_autorefresh
 
 from data_fetcher import RAW_ACCESS_TOKEN, UpstoxFetchError, UpstoxNiftyFetcher
 from dominance_engine import build_dominance_table
-from step2_level_analyzer import analyze_spot_level_and_walls
+from step2_level_analyzer import analyze_spot_level_and_walls, analyze_zone_pressure
 from step3_alert_engine import evaluate_wall_alerts
 
 IST = pytz.timezone("Asia/Kolkata")
@@ -182,6 +182,13 @@ with st.sidebar:
         value=25.0,
         step=5.0,
     )
+    flow_share_thr = st.number_input(
+        "Flow Share Trigger (%)",
+        min_value=55.0,
+        max_value=80.0,
+        value=60.0,
+        step=2.5,
+    )
 
     st.markdown("---")
     st.subheader("Step 3: Configurable Alert Rules")
@@ -268,6 +275,16 @@ step2 = analyze_spot_level_and_walls(
     min_wall_oi_lakhs=min_wall_oi,
 )
 
+zone_pressure = analyze_zone_pressure(
+    option_chain_records=records,
+    atm_strike=atm_strike,
+    step=50,
+    flow_share_threshold=flow_share_thr,
+    battle_ratio_threshold=1.50,
+    support_wall=step2["support_wall"],
+    resistance_wall=step2["resistance_wall"],
+)
+
 active_alerts = []
 if step3_enabled:
     active_alerts = evaluate_wall_alerts(
@@ -299,15 +316,38 @@ with col_right:
         unsafe_allow_html=True,
     )
 
+    st.markdown(
+        f"""
+        <div class="step2-card">
+            <div class="step2-title">Net Zone Pressure &amp; Flow Accumulation</div>
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                <span style="font-size:0.98rem; font-weight:800; color:{zone_pressure['color']};">
+                    {zone_pressure['regime']} ({zone_pressure['bar_pct']:.1f}%)
+                </span>
+                <span style="font-size:0.75rem; opacity:0.75;">Trig ≥ {flow_share_thr:.0f}%</span>
+            </div>
+            <div style="background:rgba(128,128,128,0.22); border-radius:999px; height:7px; margin:7px 0 9px 0; overflow:hidden;">
+                <div style="width:{min(max(zone_pressure['bar_pct'], 0.0), 100.0):.1f}%; height:100%; background:{zone_pressure['color']};"></div>
+            </div>
+            <div style="font-size:0.83rem; line-height:1.55;">
+                <div>• <b>Ladder Flow (11 Strikes):</b> PE ΔOI {zone_pressure['ladder_pe']:+.1f}L vs CE ΔOI {zone_pressure['ladder_ce']:+.1f}L ({zone_pressure['ladder_ratio_text']})</div>
+                <div>• <b>Battle Zone (ATM ± 1):</b> PE ΔOI {zone_pressure['battle_pe']:+.1f}L vs CE ΔOI {zone_pressure['battle_ce']:+.1f}L ({zone_pressure['battle_ratio_text']})</div>
+                <div>• <b>Verdict:</b> <b>{zone_pressure['verdict']}</b> — {zone_pressure['note']}</div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
     sup = step2["support_wall"]
     res = step2["resistance_wall"]
     sup_text = (
-        f"{sup['strike']:,} ({sup['ratio']:.2f}x PE · {sup['pe_oi']:.1f}L)"
+        f"{sup['strike']:,} ({sup['ratio']:.2f}x PE · {sup['pe_oi']:.1f}L{zone_pressure['support_delta_note']})"
         if sup
         else f"None ≥ {min_wall_oi:.0f}L"
     )
     res_text = (
-        f"{res['strike']:,} ({res['ratio']:.2f}x CE · {res['ce_oi']:.1f}L)"
+        f"{res['strike']:,} ({res['ratio']:.2f}x CE · {res['ce_oi']:.1f}L{zone_pressure['resistance_delta_note']})"
         if res
         else f"None ≥ {min_wall_oi:.0f}L"
     )
