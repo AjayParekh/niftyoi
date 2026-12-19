@@ -133,7 +133,12 @@ def evaluate_wall_alerts(
         fx_pct = getattr(fx, "change_pct", None)
         cr_pct = getattr(crude, "change_pct", None)
         if fx_pct is not None and cr_pct is not None:
-            if fx_pct <= usdinr_bull_pct and cr_pct <= crude_bull_pct:
+            bull_fx = -abs(usdinr_bull_pct)
+            bull_cr = -abs(crude_bull_pct)
+            bear_fx = abs(usdinr_bull_pct)
+            bear_cr = abs(crude_bull_pct)
+
+            if fx_pct <= bull_fx and cr_pct <= bull_cr:
                 alerts.append({
                     "id": f"MACRO_TAILWIND_{fx_pct:.2f}_{cr_pct:.2f}",
                     "time": now_str,
@@ -143,7 +148,19 @@ def evaluate_wall_alerts(
                     "ratio_text": f"INR {fx_pct:+.2f}%",
                     "oi_text": f"CRUDEOILM {cr_pct:+.2f}%",
                     "dist_text": "Macro",
-                    "plan_text": f"USD/INR <= {usdinr_bull_pct:.2f}% and CRUDEOILM <= {crude_bull_pct:.2f}%",
+                    "plan_text": f"USD/INR <= {bull_fx:.2f}% and CRUDEOILM <= {bull_cr:.2f}%",
+                })
+            elif fx_pct >= bear_fx and cr_pct >= bear_cr:
+                alerts.append({
+                    "id": f"MACRO_HEADWIND_{fx_pct:.2f}_{cr_pct:.2f}",
+                    "time": now_str,
+                    "direction": "MACRO HEADWIND (NIFTY DOWN BIAS)",
+                    "color": "#ef4444",
+                    "strike": atm_strike,
+                    "ratio_text": f"INR {fx_pct:+.2f}%",
+                    "oi_text": f"CRUDEOILM {cr_pct:+.2f}%",
+                    "dist_text": "Macro",
+                    "plan_text": f"USD/INR >= {bear_fx:+.2f}% and CRUDEOILM >= {bear_cr:+.2f}%",
                 })
 
     return alerts
