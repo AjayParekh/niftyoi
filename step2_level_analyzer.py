@@ -28,6 +28,20 @@ def _extract_side_oi(row: Dict, side: str) -> Optional[float]:
     return None
 
 
+def _extract_side_change_oi(row: Dict, side: str) -> Optional[float]:
+    """Extract raw Change in OI (ΔOI) for CE or PE, matching the Step 1 table source."""
+    direct_keys = ("ce_change_oi", "call_change_oi") if side == "CE" else ("pe_change_oi", "put_change_oi")
+    for k in direct_keys:
+        if row.get(k) is not None:
+            return float(row[k])
+
+    leg_key = "call_options" if side == "CE" else "put_options"
+    market = ((row.get(leg_key) or {}).get("market_data")) or {}
+    if market.get("oi") is not None and market.get("prev_oi") is not None:
+        return float(market["oi"]) - float(market["prev_oi"])
+    return None
+
+
 def analyze_spot_level_and_walls(
     spot_price: float,
     option_chain_records: List[Dict],
@@ -149,7 +163,7 @@ def analyze_zone_pressure(
 ) -> Dict[str, object]:
     """
     Compute Ladder Flow (ATM ± 5), Battle Zone Pressure (ATM ± 1),
-    flow share %, and intraday wall-defense context using ΔOI alongside OI walls.
+    flow share %, unwinding context, and intraday wall-defense checks.
     """
     by_strike = {
         int(round(float(r["strike_price"]))): r
@@ -167,14 +181,17 @@ def analyze_zone_pressure(
             row = by_strike.get(s)
             if not row:
                 continue
-            pe_sum += _to_lakhs(row.get("pe_change_oi"))
-            ce_sum += _to_lakhs(row.get("ce_change_oi"))
+            raw_pe = _extract_side_change_oi(row, "PE")
+            raw_ce = _extract_side_change_oi(row, "CE")
+            if raw_pe is not None:
+                pe_sum += _to_lakhs(raw_pe)
+            if raw_ce is not None:
+                ce_sum += _to_lakhs(raw_ce)
         return pe_sum, ce_sum
 
     ladder_pe, ladder_ce = sum_delta(ladder_strikes)
     battle_pe, battle_ce = sum_delta(battle_strikes)
 
-    # Flow share (%) using positive buildup magnitudes so unwinding doesn't distort share
     pos_pe = max(ladder_pe, 0.0)
     pos_ce = max(ladder_ce, 0.0)
     pos_total = pos_pe + pos_ce
@@ -186,14 +203,24 @@ def analyze_zone_pressure(
         pe_share = 50.0
         ce_share = 50.0
 
+    # Unwinding context when one or both legs are negative
+    unwind_parts = []
+    if ladder_pe < 0:
+        unwind_parts.append(f"PE unwind {ladder_pe:.1f}L")
+    if ladder_ce < 0:
+        unwind_parts.append(f"CE unwind {ladder_ce:.1f}L")
+    unwind_note = " · ".join(unwind_parts) if unwind_parts else "Fresh buildup both sides"
+
     if ladder_pe > ladder_ce and ladder_ce > 0:
         ladder_ratio_text = f"{ladder_pe / ladder_ce:.2f}x PE"
     elif ladder_ce > ladder_pe and ladder_pe > 0:
         ladder_ratio_text = f"{ladder_ce / ladder_pe:.2f}x CE"
     elif ladder_pe > 0 and ladder_ce <= 0:
-        ladder_ratio_text = "Max PE"
+        ladder_ratio_text = "Max PE (CE Unwind)" if ladder_ce < 0 else "Max PE"
     elif ladder_ce > 0 and ladder_pe <= 0:
-        ladder_ratio_text = "Max CE"
+        ladder_ratio_text = "Max CE (PE Unwind)" if ladder_pe < 0 else "Max CE"
+    elif ladder_pe < 0 and ladder_ce < 0:
+        ladder_ratio_text = "Both Unwinding"
     else:
         ladder_ratio_text = "Balanced"
 
@@ -208,11 +235,11 @@ def analyze_zone_pressure(
     elif battle_pe > 0 and battle_ce <= 0:
         battle_ratio = float("inf")
         battle_side = "PE"
-        battle_ratio_text = "Max PE"
+        battle_ratio_text = "Max PE (CE Unwind)" if battle_ce < 0 else "Max PE"
     elif battle_ce > 0 and battle_pe <= 0:
         battle_ratio = float("inf")
         battle_side = "CE"
-        battle_ratio_text = "Max CE"
+        battle_ratio_text = "Max CE (PE Unwind)" if battle_pe < 0 else "Max CE"
     else:
         battle_ratio = 1.0
         battle_side = "Balanced"
@@ -242,14 +269,22 @@ def analyze_zone_pressure(
         color = "#eab308"
         bar_pct = max(pe_share, ce_share)
 
-    def wall_delta_note(wall: Optional[Dict], side_key: str) -> str:
+    def wall_delta_note(wall: Optional[Dict], side: str) -> str:
         if not wall:
             return ""
         row = by_strike.get(int(wall["strike"]))
         if not row:
             return ""
-        d_val = _to_lakhs(row.get(side_key))
-        status = "Defending (+ΔOI)" if d_val > 0 else ("Unwinding (-ΔOI)" if d_val < 0 else "Flat")
+        raw_chg = _extract_side_change_oi(row, side)
+        if raw_chg is None:
+            return ""
+        d_val = _to_lakhs(raw_chg)
+        if d_val > 0.05:
+            status = "Defending (+ΔOI)"
+        elif d_val < -0.05:
+            status = "Unwinding (-ΔOI)"
+        else:
+            status = "Flat"
         return f" · Intraday ΔOI {d_val:+.1f}L ({status})"
 
     return {
@@ -260,12 +295,13 @@ def analyze_zone_pressure(
         "pe_share": pe_share,
         "ce_share": ce_share,
         "bar_pct": round(bar_pct, 1),
+        "unwind_note": unwind_note,
         "ladder_pe": ladder_pe,
         "ladder_ce": ladder_ce,
         "ladder_ratio_text": ladder_ratio_text,
         "battle_pe": battle_pe,
         "battle_ce": battle_ce,
         "battle_ratio_text": battle_ratio_text,
-        "support_delta_note": wall_delta_note(support_wall, "pe_change_oi"),
-        "resistance_delta_note": wall_delta_note(resistance_wall, "ce_change_oi"),
+        "support_delta_note": wall_delta_note(support_wall, "PE"),
+        "resistance_delta_note": wall_delta_note(resistance_wall, "CE"),
     }
