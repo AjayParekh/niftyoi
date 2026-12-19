@@ -22,10 +22,15 @@ def evaluate_wall_alerts(
     secondary_target_zone: float = 50.0,
     use_premium_filter: bool = False,
     premium_tolerance: float = 3.0,
+    macro_context: Optional[Dict] = None,
+    enable_macro_alert: bool = True,
+    usdinr_bull_pct: float = -0.30,
+    crude_bull_pct: float = -1.00,
 ) -> List[Dict[str, object]]:
     """
     Step 3 Rule Engine (read-only over live option_chain_records):
-    Evaluates configurable wall-dominance conditions and optional option-premium zones.
+    Evaluates configurable wall-dominance conditions, optional option-premium zones,
+    and optional macro tailwind/headwind confluence (USD/INR + Crude Oil).
     """
     alerts: List[Dict[str, object]] = []
     now_str = datetime.now(IST).strftime("%H:%M:%S IST")
@@ -155,5 +160,47 @@ def evaluate_wall_alerts(
                 ),
             }
         )
+
+    # --- Rule C: Macro Confluence (USD/INR + Crude Oil) ---
+    if enable_macro_alert and macro_context:
+        fx = macro_context.get("usdinr")
+        crude = macro_context.get("crude")
+        fx_pct = getattr(fx, "change_pct", None)
+        crude_pct = getattr(crude, "change_pct", None)
+
+        if fx_pct is not None and crude_pct is not None:
+            if fx_pct <= usdinr_bull_pct and crude_pct <= crude_bull_pct:
+                alerts.append(
+                    {
+                        "id": f"MACRO_TAILWIND_{round(fx_pct, 2)}_{round(crude_pct, 2)}",
+                        "time": now_str,
+                        "direction": "MACRO TAILWIND (NIFTY UP BIAS)",
+                        "color": "#22c55e",
+                        "strike": atm_strike,
+                        "ratio_text": f"INR {fx_pct:+.2f}%",
+                        "oi_text": f"Crude {crude_pct:+.2f}%",
+                        "dist_text": "Confluence",
+                        "plan_text": (
+                            f"USD/INR ≤ {usdinr_bull_pct:.2f}% and Crude ≤ {crude_bull_pct:.2f}% — "
+                            "favor bullish setups only with price/OI confirmation."
+                        ),
+                    }
+                )
+            elif fx_pct >= abs(usdinr_bull_pct) and crude_pct >= abs(crude_bull_pct):
+                alerts.append(
+                    {
+                        "id": f"MACRO_HEADWIND_{round(fx_pct, 2)}_{round(crude_pct, 2)}",
+                        "time": now_str,
+                        "direction": "MACRO HEADWIND (CAUTION)",
+                        "color": "#ef4444",
+                        "strike": atm_strike,
+                        "ratio_text": f"INR {fx_pct:+.2f}%",
+                        "oi_text": f"Crude {crude_pct:+.2f}%",
+                        "dist_text": "Confluence",
+                        "plan_text": (
+                            "Both USD/INR and Crude are rising — avoid aggressive dip-buying."
+                        ),
+                    }
+                )
 
     return alerts
