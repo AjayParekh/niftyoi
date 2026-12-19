@@ -20,100 +20,21 @@ st.set_page_config(
 st.markdown(
     """
     <style>
-        .block-container {
-            max-width: 1440px;
-            padding-top: 0.85rem;
-            padding-bottom: 1.2rem;
-        }
-        .header-row {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 8px;
-            margin-bottom: 0.25rem;
-        }
-        .title-text {
-            font-size: 1.2rem;
-            font-weight: 800;
-            letter-spacing: 0.03em;
-            margin: 0;
-        }
-        .live-badge {
-            background-color: rgba(22, 163, 74, 0.18);
-            color: #15803d;
-            border: 1px solid rgba(21, 128, 61, 0.35);
-            font-size: 0.78rem;
-            font-weight: 700;
-            padding: 0.22rem 0.65rem;
-            border-radius: 999px;
-            white-space: nowrap;
-        }
-        .spot-price {
-            font-size: 2.15rem;
-            font-weight: 800;
-            color: #16a34a;
-            line-height: 1.1;
-            margin: 0.15rem 0 0.15rem 0;
-        }
-        .spot-delta {
-            font-size: 0.92rem;
-            font-weight: 700;
-            margin-bottom: 0.35rem;
-        }
-        .meta-line {
-            font-size: 0.8rem;
-            opacity: 0.8;
-            margin-bottom: 0.6rem;
-        }
-        .macro-grid {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 8px;
-            margin-bottom: 0.55rem;
-        }
-        .macro-card {
-            background-color: rgba(128, 128, 128, 0.07);
-            border: 1px solid rgba(128, 128, 128, 0.22);
-            border-radius: 10px;
-            padding: 8px 10px;
-        }
-        .macro-label {
-            font-size: 0.72rem;
-            opacity: 0.75;
-            font-weight: 700;
-        }
-        .macro-val {
-            font-size: 0.98rem;
-            font-weight: 800;
-            margin-top: 2px;
-        }
-        .step2-card {
-            background-color: rgba(128, 128, 128, 0.07);
-            border: 1px solid rgba(128, 128, 128, 0.22);
-            border-radius: 12px;
-            padding: 12px 14px;
-            margin-top: 0.4rem;
-        }
-        .step2-title {
-            font-size: 0.76rem;
-            font-weight: 700;
-            letter-spacing: 0.04em;
-            opacity: 0.8;
-            text-transform: uppercase;
-            margin-bottom: 4px;
-        }
-        .alert-card {
-            background-color: rgba(128, 128, 128, 0.07);
-            border: 1px solid rgba(128, 128, 128, 0.22);
-            border-left-width: 4px;
-            border-radius: 10px;
-            padding: 10px 12px;
-            margin-top: 0.5rem;
-            font-size: 0.84rem;
-        }
-        .nowrap-tag {
-            white-space: nowrap;
-        }
+        .block-container { max-width: 1440px; padding-top: 0.85rem; padding-bottom: 1.2rem; }
+        .header-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 0.25rem; }
+        .title-text { font-size: 1.2rem; font-weight: 800; letter-spacing: 0.03em; margin: 0; }
+        .live-badge { background-color: rgba(22, 163, 74, 0.18); color: #15803d; border: 1px solid rgba(21, 128, 61, 0.35); font-size: 0.78rem; font-weight: 700; padding: 0.22rem 0.65rem; border-radius: 999px; white-space: nowrap; }
+        .spot-price { font-size: 2.15rem; font-weight: 800; color: #16a34a; line-height: 1.1; margin: 0.15rem 0 0.15rem 0; }
+        .spot-delta { font-size: 0.92rem; font-weight: 700; margin-bottom: 0.35rem; }
+        .meta-line { font-size: 0.8rem; opacity: 0.8; margin-bottom: 0.6rem; }
+        .macro-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 0.55rem; }
+        .macro-card { background-color: rgba(128, 128, 128, 0.07); border: 1px solid rgba(128, 128, 128, 0.22); border-radius: 10px; padding: 8px 10px; }
+        .macro-label { font-size: 0.72rem; opacity: 0.75; font-weight: 700; }
+        .macro-val { font-size: 0.98rem; font-weight: 800; margin-top: 2px; }
+        .step2-card { background-color: rgba(128, 128, 128, 0.07); border: 1px solid rgba(128, 128, 128, 0.22); border-radius: 12px; padding: 12px 14px; margin-top: 0.4rem; }
+        .step2-title { font-size: 0.76rem; font-weight: 700; letter-spacing: 0.04em; opacity: 0.8; text-transform: uppercase; margin-bottom: 4px; }
+        .alert-card { background-color: rgba(128, 128, 128, 0.07); border: 1px solid rgba(128, 128, 128, 0.22); border-left-width: 4px; border-radius: 10px; padding: 10px 12px; margin-top: 0.5rem; font-size: 0.84rem; }
+        .nowrap-tag { white-space: nowrap; }
     </style>
     """,
     unsafe_allow_html=True,
@@ -130,9 +51,9 @@ def get_cached_expiries(token: str):
     return get_fetcher(token).fetch_expiries()
 
 
-@st.cache_data(ttl=60, show_spinner=False)
-def get_cached_macro(nifty_spot_rounded: float):
-    return fetch_macro_snapshot(nifty_spot=nifty_spot_rounded)
+@st.cache_data(ttl=30, show_spinner=False)
+def get_cached_macro(nifty_spot_rounded: float, token: str):
+    return fetch_macro_snapshot(nifty_spot=nifty_spot_rounded, upstox_token=token)
 
 
 def _dom_color_css(side: str, strength: str) -> str:
@@ -189,9 +110,9 @@ with st.sidebar:
     req_proximity = st.checkbox("Require Spot Proximity Check", value=True)
 
     st.markdown("**Macro Confluence Triggers (Step 3)**")
-    enable_macro_alert = st.checkbox("Enable USD/INR + Crude Alert", value=True)
+    enable_macro_alert = st.checkbox("Enable USD/INR + CRUDEOILM Alert", value=True)
     usdinr_bull_pct = st.number_input("USD/INR Bull Trigger (%)", min_value=-3.0, max_value=0.0, value=-0.30, step=0.05)
-    crude_bull_pct = st.number_input("Crude Bull Trigger (%)", min_value=-10.0, max_value=0.0, value=-1.00, step=0.25)
+    crude_bull_pct = st.number_input("CRUDEOILM Bull Trigger (%)", min_value=-10.0, max_value=0.0, value=-1.00, step=0.25)
 
     st.markdown("**Configurable Premium Zones (Reference)**")
     c_p1, c_p2 = st.columns(2)
@@ -222,12 +143,7 @@ col_left, col_right = st.columns([1.95, 1.0], gap="large")
 
 with col_right:
     st.markdown(
-        """
-        <div class="header-row">
-            <div class="title-text">NIFTY OI DOMINANCE</div>
-            <div class="live-badge">Live calculation</div>
-        </div>
-        """,
+        '<div class="header-row"><div class="title-text">NIFTY OI DOMINANCE</div><div class="live-badge">Live calculation</div></div>',
         unsafe_allow_html=True,
     )
     selected_expiry = st.selectbox("Expiry", options=expiries, index=0)
@@ -240,7 +156,7 @@ except Exception as err:
     st.error(f"Option Chain Error: {err}")
     st.stop()
 
-macro_ctx = get_cached_macro(round(spot_price, 1))
+macro_ctx = get_cached_macro(round(spot_price, 1), active_token)
 nifty_macro = macro_ctx["nifty"]
 fx_macro = macro_ctx["usdinr"]
 crude_macro = macro_ctx["crude"]
@@ -300,16 +216,16 @@ with col_right:
     else:
         delta_html = '<div class="spot-delta" style="opacity:0.7;">Change: N/A</div>'
 
-    def _fmt_macro_card(snap, fmt_price="{:.2f}"):
+    def _fmt_card(snap):
         if snap.price is None:
             return "N/A", "#9ca3af", ""
         c_pct = snap.change_pct
         color = "#22c55e" if (c_pct is not None and c_pct < 0) else ("#ef4444" if (c_pct is not None and c_pct > 0) else "#e5e7eb")
         sub = f"{snap.change:+.2f} ({c_pct:+.2f}%)" if (snap.change is not None and c_pct is not None) else ""
-        return fmt_price.format(snap.price), color, sub
+        return f"{snap.price:,.2f}", color, sub
 
-    fx_val, fx_col, fx_sub = _fmt_macro_card(fx_macro, "{:.2f}")
-    cr_val, cr_col, cr_sub = _fmt_macro_card(crude_macro, "{:.2f}")
+    fx_val, fx_col, fx_sub = _fmt_card(fx_macro)
+    cr_val, cr_col, cr_sub = _fmt_card(crude_macro)
 
     st.markdown(f'<div class="spot-price" style="color:{n_color};">{spot_price:,.2f}</div>', unsafe_allow_html=True)
     st.markdown(delta_html, unsafe_allow_html=True)
@@ -326,7 +242,7 @@ with col_right:
                 <div style="font-size:0.75rem; opacity:0.8;">{fx_sub}</div>
             </div>
             <div class="macro-card">
-                <div class="macro-label">CRUDE (BRENT PROXY)</div>
+                <div class="macro-label">{crude_macro.label}</div>
                 <div class="macro-val" style="color:{cr_col};">{cr_val}</div>
                 <div style="font-size:0.75rem; opacity:0.8;">{cr_sub}</div>
             </div>
@@ -340,9 +256,7 @@ with col_right:
         <div class="step2-card">
             <div class="step2-title">Net Zone Pressure &amp; Flow Accumulation</div>
             <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-                <span style="font-size:0.98rem; font-weight:800; color:{zone_pressure['color']};">
-                    {zone_pressure['regime']} ({zone_pressure['bar_pct']:.1f}%)
-                </span>
+                <span style="font-size:0.98rem; font-weight:800; color:{zone_pressure['color']};">{zone_pressure['regime']} ({zone_pressure['bar_pct']:.1f}%)</span>
                 <span class="nowrap-tag" style="font-size:0.75rem; opacity:0.75;">Trig ≥ {flow_share_thr:.0f}%</span>
             </div>
             <div style="background:rgba(128,128,128,0.22); border-radius:999px; height:7px; margin:7px 0 9px 0; overflow:hidden;">
@@ -361,34 +275,22 @@ with col_right:
 
     sup = step2["support_wall"]
     res = step2["resistance_wall"]
-    sup_text = (
-        f"{sup['strike']:,} ({sup['ratio']:.2f}x PE · {sup['pe_oi']:.1f}L{zone_pressure['support_delta_note']})"
-        if sup
-        else f"None ≥ {min_wall_oi:.0f}L"
-    )
-    res_text = (
-        f"{res['strike']:,} ({res['ratio']:.2f}x CE · {res['ce_oi']:.1f}L{zone_pressure['resistance_delta_note']})"
-        if res
-        else f"None ≥ {min_wall_oi:.0f}L"
-    )
+    sup_text = f"{sup['strike']:,} ({sup['ratio']:.2f}x PE · {sup['pe_oi']:.1f}L{zone_pressure['support_delta_note']})" if sup else f"None ≥ {min_wall_oi:.0f}L"
+    res_text = f"{res['strike']:,} ({res['ratio']:.2f}x CE · {res['ce_oi']:.1f}L{zone_pressure['resistance_delta_note']})" if res else f"None ≥ {min_wall_oi:.0f}L"
 
     st.markdown(
         f"""
         <div class="step2-card">
             <div class="step2-title">Step 2 · Spot-Level Bias &amp; Reversal Walls</div>
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
-                <span style="font-size:1.05rem; font-weight:800; color:{step2['bias_color']};">
-                    {step2['bias_label']} ({step2['bias_score']:+.1f})
-                </span>
+                <span style="font-size:1.05rem; font-weight:800; color:{step2['bias_color']};">{step2['bias_label']} ({step2['bias_score']:+.1f})</span>
                 <span class="nowrap-tag" style="font-size:0.78rem; opacity:0.75;">Min OI: {min_wall_oi:.0f}L</span>
             </div>
             <div style="margin-top:8px; font-size:0.86rem; line-height:1.55;">
                 <div>🟢 <b>Support Wall:</b> {sup_text}</div>
                 <div>🔴 <b>Resistance Wall:</b> {res_text}</div>
             </div>
-            <div style="margin-top:7px; font-size:0.8rem; opacity:0.85;">
-                📌 {step2['action_note']}
-            </div>
+            <div style="margin-top:7px; font-size:0.8rem; opacity:0.85;">📌 {step2['action_note']}</div>
         </div>
         """,
         unsafe_allow_html=True,
@@ -401,15 +303,9 @@ with col_right:
                 st.markdown(
                     f"""
                     <div class="alert-card" style="border-left-color:{al['color']};">
-                        <div style="font-weight:800; color:{al['color']};">
-                            {al['direction']} @ {al['strike']:,} ({al['ratio_text']} · {al['oi_text']})
-                        </div>
-                        <div style="margin-top:3px; opacity:0.85;">
-                            Distance: <b>{al['dist_text']}</b> · {al['time']}
-                        </div>
-                        <div style="margin-top:4px; font-size:0.8rem; opacity:0.9;">
-                            {al['plan_text']}
-                        </div>
+                        <div style="font-weight:800; color:{al['color']};">{al['direction']} @ {al['strike']:,} ({al['ratio_text']} · {al['oi_text']})</div>
+                        <div style="margin-top:3px; opacity:0.85;">Distance: <b>{al['dist_text']}</b> · {al['time']}</div>
+                        <div style="margin-top:4px; font-size:0.8rem; opacity:0.9;">{al['plan_text']}</div>
                     </div>
                     """,
                     unsafe_allow_html=True,
@@ -418,12 +314,7 @@ with col_right:
             st.caption(f"No active alerts matching ≥ {alert_min_ratio:.2f}x within {alert_proximity_pts:.0f} pts.")
 
 with col_left:
-    st.dataframe(
-        style_dominance_table(display_df, meta_df),
-        use_container_width=True,
-        hide_index=True,
-        height=430,
-    )
+    st.dataframe(style_dominance_table(display_df, meta_df), use_container_width=True, hide_index=True, height=430)
     if step3_enabled and st.session_state.step3_alert_history:
         with st.expander(f"Session Alert Log ({len(st.session_state.step3_alert_history)})", expanded=False):
             for item in reversed(st.session_state.step3_alert_history[-25:]):
