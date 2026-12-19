@@ -83,6 +83,9 @@ st.markdown(
             margin-top: 0.5rem;
             font-size: 0.84rem;
         }
+        .nowrap-tag {
+            white-space: nowrap;
+        }
         @media (max-width: 640px) {
             .block-container {
                 padding-left: 0.65rem !important;
@@ -324,14 +327,15 @@ with col_right:
                 <span style="font-size:0.98rem; font-weight:800; color:{zone_pressure['color']};">
                     {zone_pressure['regime']} ({zone_pressure['bar_pct']:.1f}%)
                 </span>
-                <span style="font-size:0.75rem; opacity:0.75;">Trig ≥ {flow_share_thr:.0f}%</span>
+                <span class="nowrap-tag" style="font-size:0.75rem; opacity:0.75;">Trig ≥ {flow_share_thr:.0f}%</span>
             </div>
             <div style="background:rgba(128,128,128,0.22); border-radius:999px; height:7px; margin:7px 0 9px 0; overflow:hidden;">
                 <div style="width:{min(max(zone_pressure['bar_pct'], 0.0), 100.0):.1f}%; height:100%; background:{zone_pressure['color']};"></div>
             </div>
             <div style="font-size:0.83rem; line-height:1.55;">
-                <div>• <b>Ladder Flow (11 Strikes):</b> PE ΔOI {zone_pressure['ladder_pe']:+.1f}L vs CE ΔOI {zone_pressure['ladder_ce']:+.1f}L ({zone_pressure['ladder_ratio_text']})</div>
-                <div>• <b>Battle Zone (ATM ± 1):</b> PE ΔOI {zone_pressure['battle_pe']:+.1f}L vs CE ΔOI {zone_pressure['battle_ce']:+.1f}L ({zone_pressure['battle_ratio_text']})</div>
+                <div>• <b>Ladder Flow (11 Strikes):</b> PE ΔOI {zone_pressure['ladder_pe']:+.1f}L vs CE ΔOI {zone_pressure['ladder_ce']:+.1f}L (<span class="nowrap-tag">{zone_pressure['ladder_ratio_text']}</span>)</div>
+                <div>• <b>Battle Zone (ATM ± 1):</b> PE ΔOI {zone_pressure['battle_pe']:+.1f}L vs CE ΔOI {zone_pressure['battle_ce']:+.1f}L (<span class="nowrap-tag">{zone_pressure['battle_ratio_text']}</span>)</div>
+                <div style="font-size:0.78rem; opacity:0.8;">• <b>Flow Note:</b> {zone_pressure['unwind_note']}</div>
                 <div>• <b>Verdict:</b> <b>{zone_pressure['verdict']}</b> — {zone_pressure['note']}</div>
             </div>
         </div>
@@ -360,7 +364,7 @@ with col_right:
                 <span style="font-size:1.05rem; font-weight:800; color:{step2['bias_color']};">
                     {step2['bias_label']} ({step2['bias_score']:+.1f})
                 </span>
-                <span style="font-size:0.78rem; opacity:0.75;">Min OI: {min_wall_oi:.0f}L</span>
+                <span class="nowrap-tag" style="font-size:0.78rem; opacity:0.75;">Min OI: {min_wall_oi:.0f}L</span>
             </div>
             <div style="margin-top:8px; font-size:0.86rem; line-height:1.55;">
                 <div>🟢 <b>Support Wall:</b> {sup_text}</div>
