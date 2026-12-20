@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Optional
 import pytz
 import streamlit as st
 from streamlit_autorefresh import st_autorefresh
@@ -8,6 +9,7 @@ from data_fetcher import RAW_ACCESS_TOKEN, UpstoxFetchError, UpstoxNiftyFetcher
 from dominance_engine import build_dominance_table
 from step2_level_analyzer import analyze_spot_level_and_walls, analyze_zone_pressure
 from step3_alert_engine import evaluate_wall_alerts
+from step3_simple_signal import build_simple_action_card
 from upstox_macro_fetcher import INDIA_VIX_KEY, fetch_upstox_market_snapshot, get_nearest_nifty_future
 
 IST = pytz.timezone("Asia/Kolkata")
@@ -261,6 +263,21 @@ if step3_enabled:
             st.session_state.step3_last_seen_ids.add(al["id"])
             st.session_state.step3_alert_history.append(al)
 
+simple_card = build_simple_action_card(
+    spot_price=spot_price,
+    atm_strike=atm_strike,
+    step2=step2,
+    zone_pressure=zone_pressure,
+    active_alerts=active_alerts,
+    macro_ctx=macro_ctx,
+    context_snap=context_snap,
+    wall_ratio_trigger=alert_min_ratio,
+    max_distance_pts=max(alert_proximity_pts * 3.0, 120.0),
+    step=50,
+    primary_buy_zone=primary_buy,
+    secondary_buy_zone=sec_buy,
+)
+
 with col_right:
     n_color = "#16a34a" if (nifty_macro.change or 0) >= 0 else "#ef4444"
     if nifty_macro.change is not None and nifty_macro.change_pct is not None:
@@ -312,13 +329,27 @@ with col_right:
             <div class="macro-card">
                 <div class="macro-label">{fx_macro.label}</div>
                 <div class="macro-val" style="color:{fx_col};">{fx_val}</div>
-                <div style="font-size:0.75rem; opacity:0.8;">{fx_sub or 'Set key in sidebar'}</div>
+                <div style="font-size:0.75rem; opacity:0.8;">{fx_sub or 'Fallback'}</div>
             </div>
             <div class="macro-card">
                 <div class="macro-label">{vix_macro.label}</div>
                 <div class="macro-val" style="color:{vix_col};">{vix_val}</div>
                 <div style="font-size:0.75rem; opacity:0.8;">{vix_sub or 'Upstox VIX'}</div>
             </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    st.markdown(
+        f"""
+        <div class="step2-card" style="border-left: 5px solid {simple_card['color']};">
+            <div class="step2-title">Simple Signal</div>
+            <div style="font-size:1.2rem; font-weight:800; color:{simple_card['color']};">
+                {simple_card['action']} — {simple_card['confidence_pct']}% Match
+            </div>
+            <div style="font-size:0.83rem; margin-top:4px;"><b>Focus:</b> {simple_card['strike_hint']}</div>
+            <div style="font-size:0.79rem; opacity:0.88; margin-top:3px;"><b>Why:</b> {simple_card['reason']}</div>
         </div>
         """,
         unsafe_allow_html=True,
