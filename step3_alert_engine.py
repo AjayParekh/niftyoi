@@ -6,6 +6,26 @@ IST = pytz.timezone("Asia/Kolkata")
 LAKH_DIVISOR = 100_000.0
 
 
+def classify_wall_state(
+    side: str,
+    strike: int,
+    spot_price: float,
+    chg_oi_lakhs: Optional[float],
+    pierce_pts: float = 10.0,
+) -> str:
+    chg = float(chg_oi_lakhs or 0.0)
+    if side == "CE":
+        pierced = spot_price > (strike + pierce_pts)
+    else:
+        pierced = spot_price < (strike - pierce_pts)
+
+    if pierced and chg < 0:
+        return "WALL BREAK (UNWIND FUEL)"
+    if chg > 0:
+        return "WALL HOLD (DEFENDING)"
+    return "WALL WATCH (FLAT/MIXED)"
+
+
 def evaluate_wall_alerts(
     spot_price: float,
     option_chain_records: List[Dict],
@@ -26,6 +46,8 @@ def evaluate_wall_alerts(
     enable_macro_alert: bool = True,
     usdinr_bull_pct: float = -0.30,
     crude_bull_pct: float = -1.00,
+    context_snapshot: Optional[Dict] = None,
+    enable_context_alert: bool = True,
 ) -> List[Dict[str, object]]:
     alerts: List[Dict[str, object]] = []
     now_str = datetime.now(IST).strftime("%H:%M:%S IST")
@@ -38,15 +60,21 @@ def evaluate_wall_alerts(
         strike = int(round(float(raw_strike)))
         ce_l = float(item.get("ce_oi") or 0) / LAKH_DIVISOR
         pe_l = float(item.get("pe_oi") or 0) / LAKH_DIVISOR
+        ce_chg_l = float(item.get("ce_change_oi") or 0) / LAKH_DIVISOR
+        pe_chg_l = float(item.get("pe_change_oi") or 0) / LAKH_DIVISOR
         ce_ltp = item.get("ce_ltp")
         pe_ltp = item.get("pe_ltp")
-        parsed.append({
-            "strike": strike,
-            "ce_oi": ce_l,
-            "pe_oi": pe_l,
-            "ce_ltp": float(ce_ltp) if ce_ltp is not None else None,
-            "pe_ltp": float(pe_ltp) if pe_ltp is not None else None,
-        })
+        parsed.append(
+            {
+                "strike": strike,
+                "ce_oi": ce_l,
+                "pe_oi": pe_l,
+                "ce_chg_oi": ce_chg_l,
+                "pe_chg_oi": pe_chg_l,
+                "ce_ltp": float(ce_ltp) if ce_ltp is not None else None,
+                "pe_ltp": float(pe_ltp) if pe_ltp is not None else None,
+            }
+        )
 
     by_strike = {r["strike"]: r for r in parsed}
 
@@ -63,30 +91,32 @@ def evaluate_wall_alerts(
         if require_proximity and abs(dist_to_wall) > proximity_pts:
             continue
 
+        below_strike = r["strike"] - step
         if use_premium_filter:
             wall_pe_ltp = r["pe_ltp"]
-            below_strike = r["strike"] - step
             below_pe_ltp = (by_strike.get(below_strike) or {}).get("pe_ltp")
             matched_primary = wall_pe_ltp is not None and abs(wall_pe_ltp - primary_buy_zone) <= premium_tolerance
             matched_secondary = below_pe_ltp is not None and abs(below_pe_ltp - secondary_buy_zone) <= premium_tolerance
             if not (matched_primary or matched_secondary):
                 continue
 
-        below_strike = r["strike"] - step
-        alerts.append({
-            "id": f"CE_WALL_{r['strike']}_{int(round(ratio * 100))}",
-            "time": now_str,
-            "direction": "BEARISH REJECTION (PE WATCH)",
-            "color": "#ef4444",
-            "strike": r["strike"],
-            "ratio_text": f"{ratio:.2f}x CE",
-            "oi_text": f"{r['ce_oi']:.1f}L CE",
-            "dist_text": f"{dist_to_wall:+.1f} pts",
-            "plan_text": (
-                f"Wall {r['strike']:,} PE zone ~{primary_buy_zone:.0f} -> ~{primary_target_zone:.0f} | "
-                f"{below_strike:,} PE zone ~{secondary_buy_zone:.0f} -> ~{secondary_target_zone:.0f}"
-            ),
-        })
+        wall_state = classify_wall_state("CE", r["strike"], spot_price, r["ce_chg_oi"])
+        alerts.append(
+            {
+                "id": f"CE_WALL_{r['strike']}_{int(round(ratio * 100))}_{wall_state[:6]}",
+                "time": now_str,
+                "direction": f"BEARISH REJECTION (PE WATCH) · {wall_state}",
+                "color": "#ef4444",
+                "strike": r["strike"],
+                "ratio_text": f"{ratio:.2f}x CE",
+                "oi_text": f"{r['ce_oi']:.1f}L CE (Δ{r['ce_chg_oi']:+.1f}L)",
+                "dist_text": f"{dist_to_wall:+.1f} pts",
+                "plan_text": (
+                    f"Wall {r['strike']:,} PE zone ~{primary_buy_zone:.0f} -> ~{primary_target_zone:.0f} | "
+                    f"{below_strike:,} PE zone ~{secondary_buy_zone:.0f} -> ~{secondary_target_zone:.0f}"
+                ),
+            }
+        )
 
     # Rule B: Solid PE Wall Below
     for r in parsed:
@@ -101,30 +131,32 @@ def evaluate_wall_alerts(
         if require_proximity and abs(dist_to_wall) > proximity_pts:
             continue
 
+        above_strike = r["strike"] + step
         if use_premium_filter:
             wall_ce_ltp = r["ce_ltp"]
-            above_strike = r["strike"] + step
             above_ce_ltp = (by_strike.get(above_strike) or {}).get("ce_ltp")
             matched_primary = wall_ce_ltp is not None and abs(wall_ce_ltp - primary_buy_zone) <= premium_tolerance
             matched_secondary = above_ce_ltp is not None and abs(above_ce_ltp - secondary_buy_zone) <= premium_tolerance
             if not (matched_primary or matched_secondary):
                 continue
 
-        above_strike = r["strike"] + step
-        alerts.append({
-            "id": f"PE_WALL_{r['strike']}_{int(round(ratio * 100))}",
-            "time": now_str,
-            "direction": "BULLISH BOUNCE (CE WATCH)",
-            "color": "#22c55e",
-            "strike": r["strike"],
-            "ratio_text": f"{ratio:.2f}x PE",
-            "oi_text": f"{r['pe_oi']:.1f}L PE",
-            "dist_text": f"{dist_to_wall:+.1f} pts",
-            "plan_text": (
-                f"Wall {r['strike']:,} CE zone ~{primary_buy_zone:.0f} -> ~{primary_target_zone:.0f} | "
-                f"{above_strike:,} CE zone ~{secondary_buy_zone:.0f} -> ~{secondary_target_zone:.0f}"
-            ),
-        })
+        wall_state = classify_wall_state("PE", r["strike"], spot_price, r["pe_chg_oi"])
+        alerts.append(
+            {
+                "id": f"PE_WALL_{r['strike']}_{int(round(ratio * 100))}_{wall_state[:6]}",
+                "time": now_str,
+                "direction": f"BULLISH BOUNCE (CE WATCH) · {wall_state}",
+                "color": "#22c55e",
+                "strike": r["strike"],
+                "ratio_text": f"{ratio:.2f}x PE",
+                "oi_text": f"{r['pe_oi']:.1f}L PE (Δ{r['pe_chg_oi']:+.1f}L)",
+                "dist_text": f"{dist_to_wall:+.1f} pts",
+                "plan_text": (
+                    f"Wall {r['strike']:,} CE zone ~{primary_buy_zone:.0f} -> ~{primary_target_zone:.0f} | "
+                    f"{above_strike:,} CE zone ~{secondary_buy_zone:.0f} -> ~{secondary_target_zone:.0f}"
+                ),
+            }
+        )
 
     # Rule C: Macro Confluence (USD/INR + CRUDEOILM)
     if enable_macro_alert and macro_context:
@@ -139,28 +171,69 @@ def evaluate_wall_alerts(
             bear_cr = abs(crude_bull_pct)
 
             if fx_pct <= bull_fx and cr_pct <= bull_cr:
-                alerts.append({
-                    "id": f"MACRO_TAILWIND_{fx_pct:.2f}_{cr_pct:.2f}",
-                    "time": now_str,
-                    "direction": "MACRO TAILWIND (NIFTY UP BIAS)",
-                    "color": "#22c55e",
-                    "strike": atm_strike,
-                    "ratio_text": f"INR {fx_pct:+.2f}%",
-                    "oi_text": f"CRUDEOILM {cr_pct:+.2f}%",
-                    "dist_text": "Macro",
-                    "plan_text": f"USD/INR <= {bull_fx:.2f}% and CRUDEOILM <= {bull_cr:.2f}%",
-                })
+                alerts.append(
+                    {
+                        "id": f"MACRO_TAILWIND_{fx_pct:.2f}_{cr_pct:.2f}",
+                        "time": now_str,
+                        "direction": "MACRO TAILWIND (NIFTY UP BIAS)",
+                        "color": "#22c55e",
+                        "strike": atm_strike,
+                        "ratio_text": f"INR {fx_pct:+.2f}%",
+                        "oi_text": f"CRUDEOILM {cr_pct:+.2f}%",
+                        "dist_text": "Macro",
+                        "plan_text": f"USD/INR <= {bull_fx:.2f}% and CRUDEOILM <= {bull_cr:.2f}%",
+                    }
+                )
             elif fx_pct >= bear_fx and cr_pct >= bear_cr:
-                alerts.append({
-                    "id": f"MACRO_HEADWIND_{fx_pct:.2f}_{cr_pct:.2f}",
+                alerts.append(
+                    {
+                        "id": f"MACRO_HEADWIND_{fx_pct:.2f}_{cr_pct:.2f}",
+                        "time": now_str,
+                        "direction": "MACRO HEADWIND (NIFTY DOWN BIAS)",
+                        "color": "#ef4444",
+                        "strike": atm_strike,
+                        "ratio_text": f"INR {fx_pct:+.2f}%",
+                        "oi_text": f"CRUDEOILM {cr_pct:+.2f}%",
+                        "dist_text": "Macro",
+                        "plan_text": f"USD/INR >= {bear_fx:+.2f}% and CRUDEOILM >= {bear_cr:+.2f}%",
+                    }
+                )
+
+    # Rule D: Upstox Futures Basis, VIX & Expiry Gamma Context
+    if enable_context_alert and context_snapshot:
+        basis = context_snapshot.get("fut_basis_pts")
+        vix = context_snapshot.get("vix")
+        regime = context_snapshot.get("expiry_regime")
+        dte = context_snapshot.get("dte")
+
+        if basis is not None and abs(float(basis)) >= 40.0:
+            side_txt = "PREMIUM" if float(basis) > 0 else "DISCOUNT"
+            alerts.append(
+                {
+                    "id": f"FUT_BASIS_{int(round(float(basis) / 10))}",
                     "time": now_str,
-                    "direction": "MACRO HEADWIND (NIFTY DOWN BIAS)",
-                    "color": "#ef4444",
+                    "direction": f"NIFTY FUT {side_txt} REGIME",
+                    "color": "#38bdf8" if float(basis) > 0 else "#f59e0b",
                     "strike": atm_strike,
-                    "ratio_text": f"INR {fx_pct:+.2f}%",
-                    "oi_text": f"CRUDEOILM {cr_pct:+.2f}%",
-                    "dist_text": "Macro",
-                    "plan_text": f"USD/INR >= {bear_fx:+.2f}% and CRUDEOILM >= {bear_cr:+.2f}%",
-                })
+                    "ratio_text": f"Basis {float(basis):+.1f} pts",
+                    "oi_text": f"DTE {dte if dte is not None else '?'}",
+                    "dist_text": regime or "FUT",
+                    "plan_text": "Wide futures-vs-spot spread; confirm wall hold/break with futures momentum.",
+                }
+            )
+        if vix is not None and float(vix) >= 18.0:
+            alerts.append(
+                {
+                    "id": f"VIX_SPIKE_{round(float(vix), 1)}",
+                    "time": now_str,
+                    "direction": "HIGH VOLATILITY (VIX GUARD)",
+                    "color": "#f59e0b",
+                    "strike": atm_strike,
+                    "ratio_text": f"VIX {float(vix):.2f}",
+                    "oi_text": f"DTE {dte if dte is not None else '?'}",
+                    "dist_text": "Vol",
+                    "plan_text": "Walls break faster under elevated VIX; reduce size and avoid blind fades.",
+                }
+            )
 
     return alerts
