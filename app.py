@@ -3,11 +3,12 @@ import pytz
 import streamlit as st
 from streamlit_autorefresh import st_autorefresh
 
+from context_signals import build_context_snapshot
 from data_fetcher import RAW_ACCESS_TOKEN, UpstoxFetchError, UpstoxNiftyFetcher
 from dominance_engine import build_dominance_table
-from macro_fetcher import fetch_macro_snapshot
 from step2_level_analyzer import analyze_spot_level_and_walls, analyze_zone_pressure
 from step3_alert_engine import evaluate_wall_alerts
+from upstox_macro_fetcher import INDIA_VIX_KEY, fetch_upstox_market_snapshot, get_nearest_nifty_future
 
 IST = pytz.timezone("Asia/Kolkata")
 
@@ -51,9 +52,30 @@ def get_cached_expiries(token: str):
     return get_fetcher(token).fetch_expiries()
 
 
-@st.cache_data(ttl=30, show_spinner=False)
-def get_cached_macro(nifty_spot_rounded: float, token: str):
-    return fetch_macro_snapshot(nifty_spot=nifty_spot_rounded, upstox_token=token)
+@st.cache_data(ttl=21600, show_spinner=False)
+def get_cached_nifty_fut_contract():
+    try:
+        return get_nearest_nifty_future()
+    except Exception:
+        return None
+
+
+@st.cache_data(ttl=15, show_spinner=False)
+def get_cached_upstox_snapshot(
+    nifty_spot_rounded: float,
+    token: str,
+    fut_key: Optional[str],
+    usdinr_key: Optional[str],
+    vix_key: Optional[str],
+):
+    fut_meta = {"key": fut_key} if fut_key else None
+    return fetch_upstox_market_snapshot(
+        token=token,
+        nifty_spot_fallback=nifty_spot_rounded,
+        nifty_fut_contract=fut_meta,
+        usdinr_instrument_key=usdinr_key,
+        vix_instrument_key=vix_key,
+    )
 
 
 def _dom_color_css(side: str, strength: str) -> str:
@@ -96,6 +118,11 @@ with st.sidebar:
     auto_refresh = st.toggle("Auto-Refresh", value=True)
 
     st.markdown("---")
+    st.subheader("Upstox Optional Keys")
+    usdinr_key_input = st.text_input("USD/INR Instrument Key (Optional)", value="", placeholder="e.g. CDS_FO|...")
+    vix_key_input = st.text_input("India VIX Instrument Key", value=INDIA_VIX_KEY)
+
+    st.markdown("---")
     st.subheader("Step 2: Wall & Level Filter")
     solid_ratio_thr = st.number_input("Solid Wall Ratio (x)", min_value=3.0, max_value=15.0, value=5.0, step=0.25)
     min_wall_oi = st.number_input("Min Dominant OI for Valid Wall (Lakhs)", min_value=5.0, max_value=500.0, value=25.0, step=5.0)
@@ -113,6 +140,7 @@ with st.sidebar:
     enable_macro_alert = st.checkbox("Enable USD/INR + CRUDEOILM Alert", value=True)
     usdinr_bull_pct = st.number_input("USD/INR Bull Trigger (%)", min_value=-3.0, max_value=0.0, value=-0.30, step=0.05)
     crude_bull_pct = st.number_input("CRUDEOILM Bull Trigger (%)", min_value=-10.0, max_value=0.0, value=-1.00, step=0.25)
+    enable_context_alert = st.checkbox("Enable Futures Basis & VIX Alerts", value=True)
 
     st.markdown("**Configurable Premium Zones (Reference)**")
     c_p1, c_p2 = st.columns(2)
@@ -143,7 +171,7 @@ col_left, col_right = st.columns([1.95, 1.0], gap="large")
 
 with col_right:
     st.markdown(
-        '<div class="header-row"><div class="title-text">NIFTY OI DOMINANCE</div><div class="live-badge">Live calculation</div></div>',
+        '<div class="header-row"><div class="title-text">NIFTY OI DOMINANCE</div><div class="live-badge">Upstox Live</div></div>',
         unsafe_allow_html=True,
     )
     selected_expiry = st.selectbox("Expiry", options=expiries, index=0)
@@ -156,10 +184,32 @@ except Exception as err:
     st.error(f"Option Chain Error: {err}")
     st.stop()
 
-macro_ctx = get_cached_macro(round(spot_price, 1), active_token)
+fut_contract = get_cached_nifty_fut_contract()
+fut_key = fut_contract.get("key") if fut_contract else None
+macro_ctx = get_cached_upstox_snapshot(
+    nifty_spot_rounded=round(spot_price, 1),
+    token=active_token,
+    fut_key=fut_key,
+    usdinr_key=usdinr_key_input.strip() or None,
+    vix_key=vix_key_input.strip() or None,
+)
+
 nifty_macro = macro_ctx["nifty"]
+nifty_fut_macro = macro_ctx["nifty_fut"]
 fx_macro = macro_ctx["usdinr"]
 crude_macro = macro_ctx["crude"]
+vix_macro = macro_ctx["vix"]
+fut_basis_pts = macro_ctx["fut_basis_pts"]
+
+context_snap = build_context_snapshot(
+    expiry_str=selected_expiry,
+    spot_price=spot_price,
+    atm_strike=atm_strike,
+    records=records,
+    fut_ltp=nifty_fut_macro.price,
+    fut_oi=nifty_fut_macro.oi,
+    vix_value=vix_macro.price,
+)
 
 step2 = analyze_spot_level_and_walls(
     spot_price=spot_price,
@@ -203,6 +253,8 @@ if step3_enabled:
         enable_macro_alert=enable_macro_alert,
         usdinr_bull_pct=usdinr_bull_pct,
         crude_bull_pct=crude_bull_pct,
+        context_snapshot=context_snap,
+        enable_context_alert=enable_context_alert,
     )
     for al in active_alerts:
         if al["id"] not in st.session_state.step3_last_seen_ids:
@@ -216,35 +268,56 @@ with col_right:
     else:
         delta_html = '<div class="spot-delta" style="opacity:0.7;">Change: N/A</div>'
 
-    def _fmt_card(snap):
+    def _fmt_card(snap, invert_color=False):
         if snap.price is None:
             return "N/A", "#9ca3af", ""
         c_pct = snap.change_pct
-        color = "#22c55e" if (c_pct is not None and c_pct < 0) else ("#ef4444" if (c_pct is not None and c_pct > 0) else "#e5e7eb")
+        if c_pct is None:
+            color = "#e5e7eb"
+        elif invert_color:
+            color = "#22c55e" if c_pct < 0 else ("#ef4444" if c_pct > 0 else "#e5e7eb")
+        else:
+            color = "#22c55e" if c_pct > 0 else ("#ef4444" if c_pct < 0 else "#e5e7eb")
         sub = f"{snap.change:+.2f} ({c_pct:+.2f}%)" if (snap.change is not None and c_pct is not None) else ""
         return f"{snap.price:,.2f}", color, sub
 
-    fx_val, fx_col, fx_sub = _fmt_card(fx_macro)
-    cr_val, cr_col, cr_sub = _fmt_card(crude_macro)
+    fut_val, fut_col, fut_sub = _fmt_card(nifty_fut_macro)
+    fx_val, fx_col, fx_sub = _fmt_card(fx_macro, invert_color=True)
+    cr_val, cr_col, cr_sub = _fmt_card(crude_macro, invert_color=True)
+    vix_val, vix_col, vix_sub = _fmt_card(vix_macro, invert_color=True)
+
+    basis_txt = f"{fut_basis_pts:+.1f} pts" if fut_basis_pts is not None else "N/A"
+    fut_oi_txt = f"{nifty_fut_macro.oi / 100_000:.2f}L" if nifty_fut_macro.oi is not None else "N/A"
+    dte_txt = f"{context_snap['dte']}D" if context_snap["dte"] is not None else "N/A"
 
     st.markdown(f'<div class="spot-price" style="color:{n_color};">{spot_price:,.2f}</div>', unsafe_allow_html=True)
     st.markdown(delta_html, unsafe_allow_html=True)
     st.markdown(
-        f'<div class="meta-line">Expiry: <b>{selected_expiry}</b> · ATM: <b>{atm_strike:,}</b> · OI &amp; ΔOI in Lakhs · {now_ist}</div>',
+        f'<div class="meta-line">Expiry: <b>{selected_expiry}</b> ({dte_txt}) · ATM: <b>{atm_strike:,}</b> · FUT Basis: <b>{basis_txt}</b> · {now_ist}</div>',
         unsafe_allow_html=True,
     )
     st.markdown(
         f"""
         <div class="macro-grid">
             <div class="macro-card">
-                <div class="macro-label">USD / INR</div>
-                <div class="macro-val" style="color:{fx_col};">{fx_val}</div>
-                <div style="font-size:0.75rem; opacity:0.8;">{fx_sub}</div>
+                <div class="macro-label">{nifty_fut_macro.label}</div>
+                <div class="macro-val" style="color:{fut_col};">{fut_val}</div>
+                <div style="font-size:0.75rem; opacity:0.8;">{fut_sub} · OI {fut_oi_txt}</div>
             </div>
             <div class="macro-card">
                 <div class="macro-label">{crude_macro.label}</div>
                 <div class="macro-val" style="color:{cr_col};">{cr_val}</div>
                 <div style="font-size:0.75rem; opacity:0.8;">{cr_sub}</div>
+            </div>
+            <div class="macro-card">
+                <div class="macro-label">{fx_macro.label}</div>
+                <div class="macro-val" style="color:{fx_col};">{fx_val}</div>
+                <div style="font-size:0.75rem; opacity:0.8;">{fx_sub or 'Set key in sidebar'}</div>
+            </div>
+            <div class="macro-card">
+                <div class="macro-label">{vix_macro.label}</div>
+                <div class="macro-val" style="color:{vix_col};">{vix_val}</div>
+                <div style="font-size:0.75rem; opacity:0.8;">{vix_sub or 'Upstox VIX'}</div>
             </div>
         </div>
         """,
