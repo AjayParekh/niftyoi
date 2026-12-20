@@ -1,239 +1,107 @@
-from datetime import datetime
 from typing import Dict, List, Optional
-import pytz
-
-IST = pytz.timezone("Asia/Kolkata")
-LAKH_DIVISOR = 100_000.0
 
 
-def classify_wall_state(
-    side: str,
-    strike: int,
+def build_simple_action_card(
     spot_price: float,
-    chg_oi_lakhs: Optional[float],
-    pierce_pts: float = 10.0,
-) -> str:
-    chg = float(chg_oi_lakhs or 0.0)
-    if side == "CE":
-        pierced = spot_price > (strike + pierce_pts)
-    else:
-        pierced = spot_price < (strike - pierce_pts)
-
-    if pierced and chg < 0:
-        return "WALL BREAK (UNWIND FUEL)"
-    if chg > 0:
-        return "WALL HOLD (DEFENDING)"
-    return "WALL WATCH (FLAT/MIXED)"
-
-
-def evaluate_wall_alerts(
-    spot_price: float,
-    option_chain_records: List[Dict],
     atm_strike: int,
+    step2: Dict,
+    zone_pressure: Dict,
+    active_alerts: List[Dict],
+    macro_ctx: Optional[Dict] = None,
+    context_snap: Optional[Dict] = None,
+    wall_ratio_trigger: float = 5.0,
+    max_distance_pts: float = 120.0,
     step: int = 50,
-    min_ratio: float = 5.00,
-    min_wall_oi_lakhs: float = 25.0,
-    proximity_pts: float = 35.0,
-    require_oi_filter: bool = True,
-    require_proximity: bool = True,
     primary_buy_zone: float = 32.0,
-    primary_target_zone: float = 100.0,
     secondary_buy_zone: float = 11.0,
-    secondary_target_zone: float = 50.0,
-    use_premium_filter: bool = False,
-    premium_tolerance: float = 3.0,
-    macro_context: Optional[Dict] = None,
-    enable_macro_alert: bool = True,
-    usdinr_bull_pct: float = -0.30,
-    crude_bull_pct: float = -1.00,
-    context_snapshot: Optional[Dict] = None,
-    enable_context_alert: bool = True,
-) -> List[Dict[str, object]]:
-    alerts: List[Dict[str, object]] = []
-    now_str = datetime.now(IST).strftime("%H:%M:%S IST")
+) -> Dict[str, object]:
+    """
+    Converts Step 2 + Step 3 alerts into ONE simple action card:
+    BUY PE / BUY CE / HOLD with a rule-confluence % and plain-English reason.
+    """
+    sup = step2.get("support_wall")
+    res = step2.get("resistance_wall")
+    regime = str(zone_pressure.get("regime") or "").upper()
 
-    parsed = []
-    for item in option_chain_records:
-        raw_strike = item.get("strike_price")
-        if raw_strike is None:
-            continue
-        strike = int(round(float(raw_strike)))
-        ce_l = float(item.get("ce_oi") or 0) / LAKH_DIVISOR
-        pe_l = float(item.get("pe_oi") or 0) / LAKH_DIVISOR
-        ce_chg_l = float(item.get("ce_change_oi") or 0) / LAKH_DIVISOR
-        pe_chg_l = float(item.get("pe_change_oi") or 0) / LAKH_DIVISOR
-        ce_ltp = item.get("ce_ltp")
-        pe_ltp = item.get("pe_ltp")
-        parsed.append(
-            {
-                "strike": strike,
-                "ce_oi": ce_l,
-                "pe_oi": pe_l,
-                "ce_chg_oi": ce_chg_l,
-                "pe_chg_oi": pe_chg_l,
-                "ce_ltp": float(ce_ltp) if ce_ltp is not None else None,
-                "pe_ltp": float(pe_ltp) if pe_ltp is not None else None,
-            }
-        )
+    pe_score = 0
+    ce_score = 0
+    reasons: List[str] = []
 
-    by_strike = {r["strike"]: r for r in parsed}
+    if "BULLISH" in regime:
+        ce_score += 20
+        reasons.append("Zone ΔOI is bullish (PE build / CE unwind)")
+    elif "BEARISH" in regime:
+        pe_score += 20
+        reasons.append("Zone ΔOI is bearish (CE build / PE unwind)")
 
-    # Rule A: Solid CE Wall Overhead
-    for r in parsed:
-        if r["strike"] < atm_strike - step or (r["pe_oi"] <= 0 and r["ce_oi"] <= 0) or r["ce_oi"] <= r["pe_oi"]:
-            continue
-        ratio = (r["ce_oi"] / r["pe_oi"]) if r["pe_oi"] > 0 else float("inf")
-        if ratio < min_ratio:
-            continue
-        if require_oi_filter and r["ce_oi"] < min_wall_oi_lakhs:
-            continue
-        dist_to_wall = r["strike"] - spot_price
-        if require_proximity and abs(dist_to_wall) > proximity_pts:
-            continue
+    if res and float(res.get("ratio") or 0) >= wall_ratio_trigger:
+        res_strike = int(res["strike"])
+        dist_res = float(res_strike) - float(spot_price)
+        if abs(dist_res) <= max_distance_pts:
+            pe_score += 35
+            reasons.append(f"{res_strike:,} is {res['ratio']:.1f}x CE wall ({dist_res:+.0f} pts)")
+        else:
+            reasons.append(f"{res_strike:,} is {res['ratio']:.1f}x CE wall, but {dist_res:+.0f} pts away")
 
-        below_strike = r["strike"] - step
-        if use_premium_filter:
-            wall_pe_ltp = r["pe_ltp"]
-            below_pe_ltp = (by_strike.get(below_strike) or {}).get("pe_ltp")
-            matched_primary = wall_pe_ltp is not None and abs(wall_pe_ltp - primary_buy_zone) <= premium_tolerance
-            matched_secondary = below_pe_ltp is not None and abs(below_pe_ltp - secondary_buy_zone) <= premium_tolerance
-            if not (matched_primary or matched_secondary):
-                continue
+    if sup and float(sup.get("ratio") or 0) >= wall_ratio_trigger:
+        sup_strike = int(sup["strike"])
+        dist_sup = float(spot_price) - float(sup_strike)
+        if abs(dist_sup) <= max_distance_pts:
+            ce_score += 35
+            reasons.append(f"{sup_strike:,} is {sup['ratio']:.1f}x PE wall ({dist_sup:+.0f} pts)")
+        else:
+            reasons.append(f"{sup_strike:,} is {sup['ratio']:.1f}x PE wall, but {dist_sup:+.0f} pts away")
 
-        wall_state = classify_wall_state("CE", r["strike"], spot_price, r["ce_chg_oi"])
-        alerts.append(
-            {
-                "id": f"CE_WALL_{r['strike']}_{int(round(ratio * 100))}_{wall_state[:6]}",
-                "time": now_str,
-                "direction": f"BEARISH REJECTION (PE WATCH) · {wall_state}",
-                "color": "#ef4444",
-                "strike": r["strike"],
-                "ratio_text": f"{ratio:.2f}x CE",
-                "oi_text": f"{r['ce_oi']:.1f}L CE (Δ{r['ce_chg_oi']:+.1f}L)",
-                "dist_text": f"{dist_to_wall:+.1f} pts",
-                "plan_text": (
-                    f"Wall {r['strike']:,} PE zone ~{primary_buy_zone:.0f} -> ~{primary_target_zone:.0f} | "
-                    f"{below_strike:,} PE zone ~{secondary_buy_zone:.0f} -> ~{secondary_target_zone:.0f}"
-                ),
-            }
-        )
+    for al in active_alerts or []:
+        direction = str(al.get("direction") or "").upper()
+        if "PE WATCH" in direction or "HEADWIND" in direction:
+            pe_score += 15
+        if "CE WATCH" in direction or "TAILWIND" in direction:
+            ce_score += 15
 
-    # Rule B: Solid PE Wall Below
-    for r in parsed:
-        if r["strike"] > atm_strike + step or (r["pe_oi"] <= 0 and r["ce_oi"] <= 0) or r["pe_oi"] <= r["ce_oi"]:
-            continue
-        ratio = (r["pe_oi"] / r["ce_oi"]) if r["ce_oi"] > 0 else float("inf")
-        if ratio < min_ratio:
-            continue
-        if require_oi_filter and r["pe_oi"] < min_wall_oi_lakhs:
-            continue
-        dist_to_wall = spot_price - r["strike"]
-        if require_proximity and abs(dist_to_wall) > proximity_pts:
-            continue
-
-        above_strike = r["strike"] + step
-        if use_premium_filter:
-            wall_ce_ltp = r["ce_ltp"]
-            above_ce_ltp = (by_strike.get(above_strike) or {}).get("ce_ltp")
-            matched_primary = wall_ce_ltp is not None and abs(wall_ce_ltp - primary_buy_zone) <= premium_tolerance
-            matched_secondary = above_ce_ltp is not None and abs(above_ce_ltp - secondary_buy_zone) <= premium_tolerance
-            if not (matched_primary or matched_secondary):
-                continue
-
-        wall_state = classify_wall_state("PE", r["strike"], spot_price, r["pe_chg_oi"])
-        alerts.append(
-            {
-                "id": f"PE_WALL_{r['strike']}_{int(round(ratio * 100))}_{wall_state[:6]}",
-                "time": now_str,
-                "direction": f"BULLISH BOUNCE (CE WATCH) · {wall_state}",
-                "color": "#22c55e",
-                "strike": r["strike"],
-                "ratio_text": f"{ratio:.2f}x PE",
-                "oi_text": f"{r['pe_oi']:.1f}L PE (Δ{r['pe_chg_oi']:+.1f}L)",
-                "dist_text": f"{dist_to_wall:+.1f} pts",
-                "plan_text": (
-                    f"Wall {r['strike']:,} CE zone ~{primary_buy_zone:.0f} -> ~{primary_target_zone:.0f} | "
-                    f"{above_strike:,} CE zone ~{secondary_buy_zone:.0f} -> ~{secondary_target_zone:.0f}"
-                ),
-            }
-        )
-
-    # Rule C: Macro Confluence (USD/INR + CRUDEOILM)
-    if enable_macro_alert and macro_context:
-        fx = macro_context.get("usdinr")
-        crude = macro_context.get("crude")
-        fx_pct = getattr(fx, "change_pct", None)
-        cr_pct = getattr(crude, "change_pct", None)
+    if macro_ctx:
+        fx_pct = getattr(macro_ctx.get("usdinr"), "change_pct", None)
+        cr_pct = getattr(macro_ctx.get("crude"), "change_pct", None)
         if fx_pct is not None and cr_pct is not None:
-            bull_fx = -abs(usdinr_bull_pct)
-            bull_cr = -abs(crude_bull_pct)
-            bear_fx = abs(usdinr_bull_pct)
-            bear_cr = abs(crude_bull_pct)
+            if fx_pct <= -0.30 and cr_pct <= -1.00:
+                ce_score += 10
+                reasons.append("Macro supports UP (INR & Crude down)")
+            elif fx_pct >= 0.30 and cr_pct >= 1.00:
+                pe_score += 10
+                reasons.append("Macro supports DOWN (INR & Crude up)")
 
-            if fx_pct <= bull_fx and cr_pct <= bull_cr:
-                alerts.append(
-                    {
-                        "id": f"MACRO_TAILWIND_{fx_pct:.2f}_{cr_pct:.2f}",
-                        "time": now_str,
-                        "direction": "MACRO TAILWIND (NIFTY UP BIAS)",
-                        "color": "#22c55e",
-                        "strike": atm_strike,
-                        "ratio_text": f"INR {fx_pct:+.2f}%",
-                        "oi_text": f"CRUDEOILM {cr_pct:+.2f}%",
-                        "dist_text": "Macro",
-                        "plan_text": f"USD/INR <= {bull_fx:.2f}% and CRUDEOILM <= {bull_cr:.2f}%",
-                    }
-                )
-            elif fx_pct >= bear_fx and cr_pct >= bear_cr:
-                alerts.append(
-                    {
-                        "id": f"MACRO_HEADWIND_{fx_pct:.2f}_{cr_pct:.2f}",
-                        "time": now_str,
-                        "direction": "MACRO HEADWIND (NIFTY DOWN BIAS)",
-                        "color": "#ef4444",
-                        "strike": atm_strike,
-                        "ratio_text": f"INR {fx_pct:+.2f}%",
-                        "oi_text": f"CRUDEOILM {cr_pct:+.2f}%",
-                        "dist_text": "Macro",
-                        "plan_text": f"USD/INR >= {bear_fx:+.2f}% and CRUDEOILM >= {bear_cr:+.2f}%",
-                    }
-                )
+    basis = (context_snap or {}).get("fut_basis_pts")
+    if basis is not None and abs(float(basis)) >= 40:
+        reasons.append(f"FUT basis {float(basis):+.1f} pts (confirm on FUT)")
 
-    # Rule D: Upstox Futures Basis, VIX & Expiry Gamma Context
-    if enable_context_alert and context_snapshot:
-        basis = context_snapshot.get("fut_basis_pts")
-        vix = context_snapshot.get("vix")
-        regime = context_snapshot.get("expiry_regime")
-        dte = context_snapshot.get("dte")
+    if pe_score >= 55 and pe_score - ce_score >= 15:
+        action = "BUY PE"
+        pct = min(90, max(55, pe_score))
+        color = "#ef4444"
+        strike_hint = (
+            f"Near {int(res['strike']):,} PE (ITM ~{primary_buy_zone:.0f} / ~{secondary_buy_zone:.0f})"
+            if res
+            else f"ATM {atm_strike:,} PE"
+        )
+    elif ce_score >= 55 and ce_score - pe_score >= 15:
+        action = "BUY CE"
+        pct = min(90, max(55, ce_score))
+        color = "#22c55e"
+        strike_hint = (
+            f"Near {int(sup['strike']):,} CE (ITM ~{primary_buy_zone:.0f} / ~{secondary_buy_zone:.0f})"
+            if sup
+            else f"ATM {atm_strike:,} CE"
+        )
+    else:
+        action = "HOLD / NO TRADE"
+        pct = max(40, min(65, 100 - abs(ce_score - pe_score)))
+        color = "#f59e0b"
+        strike_hint = f"Wait near walls (ATM {atm_strike:,}, step {step})"
 
-        if basis is not None and abs(float(basis)) >= 40.0:
-            side_txt = "PREMIUM" if float(basis) > 0 else "DISCOUNT"
-            alerts.append(
-                {
-                    "id": f"FUT_BASIS_{int(round(float(basis) / 10))}",
-                    "time": now_str,
-                    "direction": f"NIFTY FUT {side_txt} REGIME",
-                    "color": "#38bdf8" if float(basis) > 0 else "#f59e0b",
-                    "strike": atm_strike,
-                    "ratio_text": f"Basis {float(basis):+.1f} pts",
-                    "oi_text": f"DTE {dte if dte is not None else '?'}",
-                    "dist_text": regime or "FUT",
-                    "plan_text": "Wide futures-vs-spot spread; confirm wall hold/break with futures momentum.",
-                }
-            )
-        if vix is not None and float(vix) >= 18.0:
-            alerts.append(
-                {
-                    "id": f"VIX_SPIKE_{round(float(vix), 1)}",
-                    "time": now_str,
-                    "direction": "HIGH VOLATILITY (VIX GUARD)",
-                    "color": "#f59e0b",
-                    "strike": atm_strike,
-                    "ratio_text": f"VIX {float(vix):.2f}",
-                    "oi_text": f"DTE {dte if dte is not None else '?'}",
-                    "dist_text": "Vol",
-                    "plan_text": "Walls break faster under elevated VIX; reduce size and avoid blind fades.",
-                }
-            )
-
-    return alerts
+    return {
+        "action": action,
+        "confidence_pct": pct,
+        "color": color,
+        "strike_hint": strike_hint,
+        "reason": " · ".join(reasons) if reasons else "Signals mixed; wait for confirmation.",
+    }
