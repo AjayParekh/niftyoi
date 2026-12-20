@@ -44,7 +44,7 @@ def evaluate_wall_alerts(
     premium_tolerance: float = 3.0,
     macro_context: Optional[Dict] = None,
     enable_macro_alert: bool = True,
-    usdinr_bull_pct: float = -0.30,
+    usdinr_bull_pct: float = -0.33,
     crude_bull_pct: float = -1.00,
     context_snapshot: Optional[Dict] = None,
     enable_context_alert: bool = True,
@@ -78,7 +78,7 @@ def evaluate_wall_alerts(
 
     by_strike = {r["strike"]: r for r in parsed}
 
-    # Rule A: Solid CE Wall Overhead
+    # Rule A: Solid CE Wall Overhead (Opinion: PE rejection + ~11 / ~32 zone ref)
     for r in parsed:
         if (
             r["strike"] < atm_strike - step
@@ -115,20 +115,20 @@ def evaluate_wall_alerts(
             {
                 "id": f"CE_WALL_{r['strike']}_{int(round(ratio * 100))}_{wall_state[:6]}",
                 "time": now_str,
-                "direction": f"BEARISH REJECTION (PE WATCH) · {wall_state}",
+                "direction": f"OPINION: PE WATCH · {wall_state}",
                 "color": "#ef4444",
                 "strike": r["strike"],
                 "ratio_text": f"{ratio:.2f}x CE",
                 "oi_text": f"{r['ce_oi']:.1f}L CE (Δ{r['ce_chg_oi']:+.1f}L)",
                 "dist_text": f"{dist_to_wall:+.1f} pts",
                 "plan_text": (
-                    f"Wall {r['strike']:,} PE zone ~{primary_buy_zone:.0f} -> ~{primary_target_zone:.0f} | "
-                    f"{below_strike:,} PE zone ~{secondary_buy_zone:.0f} -> ~{secondary_target_zone:.0f}"
+                    f"ITM/Zone ref ~{secondary_buy_zone:.0f} (tgt ~{secondary_target_zone:.0f}) | "
+                    f"Next/OTM ref ~{primary_buy_zone:.0f} (tgt ~{primary_target_zone:.0f})"
                 ),
             }
         )
 
-    # Rule B: Solid PE Wall Below
+    # Rule B: Solid PE Wall Below (Opinion: CE bounce + ~11 / ~32 zone ref)
     for r in parsed:
         if (
             r["strike"] > atm_strike + step
@@ -165,20 +165,20 @@ def evaluate_wall_alerts(
             {
                 "id": f"PE_WALL_{r['strike']}_{int(round(ratio * 100))}_{wall_state[:6]}",
                 "time": now_str,
-                "direction": f"BULLISH BOUNCE (CE WATCH) · {wall_state}",
+                "direction": f"OPINION: CE WATCH · {wall_state}",
                 "color": "#22c55e",
                 "strike": r["strike"],
                 "ratio_text": f"{ratio:.2f}x PE",
                 "oi_text": f"{r['pe_oi']:.1f}L PE (Δ{r['pe_chg_oi']:+.1f}L)",
                 "dist_text": f"{dist_to_wall:+.1f} pts",
                 "plan_text": (
-                    f"Wall {r['strike']:,} CE zone ~{primary_buy_zone:.0f} -> ~{primary_target_zone:.0f} | "
-                    f"{above_strike:,} CE zone ~{secondary_buy_zone:.0f} -> ~{secondary_target_zone:.0f}"
+                    f"ITM/Zone ref ~{secondary_buy_zone:.0f} (tgt ~{secondary_target_zone:.0f}) | "
+                    f"Next/OTM ref ~{primary_buy_zone:.0f} (tgt ~{primary_target_zone:.0f})"
                 ),
             }
         )
 
-    # Rule C: Macro Confluence (USD/INR + CRUDEOILM)
+    # Rule C: Macro Confluence (USD/INR + CRUDEOILM, Tailwind & Vice Versa)
     if enable_macro_alert and macro_context:
         fx = macro_context.get("usdinr")
         crude = macro_context.get("crude")
@@ -219,7 +219,7 @@ def evaluate_wall_alerts(
                     }
                 )
 
-    # Rule D: Futures Basis, VIX & Expiry Regime Context
+    # Rule D: Futures Basis & VIX Context
     if enable_context_alert and context_snapshot:
         basis = context_snapshot.get("fut_basis_pts")
         vix = context_snapshot.get("vix")
@@ -238,7 +238,7 @@ def evaluate_wall_alerts(
                     "ratio_text": f"Basis {float(basis):+.1f} pts",
                     "oi_text": f"DTE {dte if dte is not None else '?'}",
                     "dist_text": regime or "FUT",
-                    "plan_text": "Wide futures-vs-spot spread; confirm wall hold/break with futures momentum.",
+                    "plan_text": "Confirm wall hold/break with futures momentum.",
                 }
             )
         if vix is not None and float(vix) >= 18.0:
@@ -252,7 +252,7 @@ def evaluate_wall_alerts(
                     "ratio_text": f"VIX {float(vix):.2f}",
                     "oi_text": f"DTE {dte if dte is not None else '?'}",
                     "dist_text": "Vol",
-                    "plan_text": "Walls break faster under elevated VIX; reduce size and avoid blind fades.",
+                    "plan_text": "Reduce size; walls break faster when VIX is elevated.",
                 }
             )
 
