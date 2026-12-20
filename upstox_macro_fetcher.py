@@ -129,11 +129,42 @@ def fetch_upstox_quotes_batch(token: str, keys: List[str]) -> Dict[str, Dict]:
         token_key = item.get("instrument_token")
         if token_key:
             by_key[token_key] = item
-    # Also allow lookup by requested key order if instrument_token differs
     for k, item in raw_data.items():
         if isinstance(item, dict):
             by_key.setdefault(k, item)
     return by_key
+
+
+def _fetch_yahoo_usdinr_fallback() -> UpstoxQuote:
+    """Restore previous USDINR=X quote only when no Upstox USD/INR key returns data."""
+    try:
+        resp = requests.get(
+            "https://query1.finance.yahoo.com/v8/finance/chart/USDINR=X",
+            params={"interval": "1d", "range": "5d"},
+            headers={"User-Agent": "Mozilla/5.0"},
+            timeout=6,
+        )
+        resp.raise_for_status()
+        result = ((resp.json().get("chart") or {}).get("result") or [None])[0]
+        if not result:
+            return UpstoxQuote("USD/INR", "USD/INR", None, None, None, None)
+
+        meta = result.get("meta") or {}
+        price = meta.get("regularMarketPrice")
+        prev = meta.get("chartPreviousClose") or meta.get("previousClose")
+        if price is None:
+            return UpstoxQuote("USD/INR", "USD/INR", None, None, None, None)
+
+        price_f = float(price)
+        if prev is not None and float(prev) != 0:
+            prev_f = float(prev)
+            chg = price_f - prev_f
+            pct = (chg / prev_f) * 100.0
+        else:
+            chg, pct, prev_f = None, None, None
+        return UpstoxQuote("USD/INR", "USD/INR", "USDINR=X", price_f, chg, pct, prev_close=prev_f)
+    except Exception:
+        return UpstoxQuote("USD/INR", "USD/INR", None, None, None, None)
 
 
 def fetch_upstox_market_snapshot(
@@ -144,13 +175,6 @@ def fetch_upstox_market_snapshot(
     usdinr_instrument_key: Optional[str] = None,
     vix_instrument_key: Optional[str] = INDIA_VIX_KEY,
 ) -> Dict[str, object]:
-    """
-    Upstox-only snapshot:
-    - NIFTY 50 spot (change & %)
-    - NIFTY nearest FUT (price, change, %, OI, basis vs spot)
-    - CRUDEOILM nearest FUT (via Upstox MCX quote)
-    - Optional USD/INR & India VIX (only if configured & returned by Upstox)
-    """
     fut_meta = nifty_fut_contract or get_nearest_nifty_future()
     fut_key = fut_meta.get("key") if fut_meta else None
 
@@ -215,18 +239,19 @@ def fetch_upstox_market_snapshot(
     else:
         crude = UpstoxQuote("CRUDEOILM", "CRUDEOILM", crude_fut_key, None, None, None)
 
-    if usdinr_instrument_key and quotes_map.get(usdinr_instrument_key):
-        fxp = _parse_quote_item(quotes_map[usdinr_instrument_key])
+    fxp = _parse_quote_item(quotes_map.get(usdinr_instrument_key) or {}) if usdinr_instrument_key else {"price": None}
+    if fxp.get("price") is not None:
         usdinr = UpstoxQuote(
             symbol="USD/INR",
-            label="USD/INR (Upstox)",
+            label="USD/INR",
             instrument_key=usdinr_instrument_key,
             price=fxp["price"],
             change=fxp["change"],
             change_pct=fxp["change_pct"],
+            prev_close=fxp["prev_close"],
         )
     else:
-        usdinr = UpstoxQuote("USD/INR", "USD/INR (Upstox)", usdinr_instrument_key, None, None, None)
+        usdinr = _fetch_yahoo_usdinr_fallback()
 
     if vix_instrument_key and quotes_map.get(vix_instrument_key):
         vp = _parse_quote_item(quotes_map[vix_instrument_key])
