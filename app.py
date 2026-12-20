@@ -9,7 +9,7 @@ from data_fetcher import RAW_ACCESS_TOKEN, UpstoxFetchError, UpstoxNiftyFetcher
 from dominance_engine import build_dominance_table
 from step2_level_analyzer import analyze_spot_level_and_walls, analyze_zone_pressure
 from step3_alert_engine import evaluate_wall_alerts
-from step3_simple_signal import build_simple_action_card
+from step4_simple_signal import build_step4_decision
 from upstox_macro_fetcher import INDIA_VIX_KEY, fetch_upstox_market_snapshot, get_nearest_nifty_future
 
 IST = pytz.timezone("Asia/Kolkata")
@@ -131,8 +131,8 @@ with st.sidebar:
     flow_share_thr = st.number_input("Flow Share Trigger (%)", min_value=55.0, max_value=80.0, value=60.0, step=2.5)
 
     st.markdown("---")
-    st.subheader("Step 3: Configurable Alert Rules")
-    step3_enabled = st.toggle("Enable Step 3 Alerts", value=True)
+    st.subheader("Step 3: Opinion & Rule Checks")
+    step3_enabled = st.toggle("Enable Step 3 Opinion Checks", value=True)
     alert_min_ratio = st.number_input("Alert Min Ratio (x)", min_value=3.0, max_value=20.0, value=5.0, step=0.25)
     alert_proximity_pts = st.number_input("Spot Proximity to Wall (pts)", min_value=5.0, max_value=200.0, value=35.0, step=5.0)
     req_oi_filter = st.checkbox("Require Min Wall OI (from Step 2)", value=True)
@@ -140,18 +140,18 @@ with st.sidebar:
 
     st.markdown("**Macro Confluence Triggers (Step 3)**")
     enable_macro_alert = st.checkbox("Enable USD/INR + CRUDEOILM Alert", value=True)
-    usdinr_bull_pct = st.number_input("USD/INR Bull Trigger (%)", min_value=-3.0, max_value=0.0, value=-0.30, step=0.05)
+    usdinr_bull_pct = st.number_input("USD/INR Bull Trigger (%)", min_value=-3.0, max_value=0.0, value=-0.33, step=0.01)
     crude_bull_pct = st.number_input("CRUDEOILM Bull Trigger (%)", min_value=-10.0, max_value=0.0, value=-1.00, step=0.25)
     enable_context_alert = st.checkbox("Enable Futures Basis & VIX Alerts", value=True)
 
-    st.markdown("**Configurable Premium Zones (Reference)**")
+    st.markdown("**Opinion Premium Zones (Reference)**")
     c_p1, c_p2 = st.columns(2)
-    primary_buy = c_p1.number_input("Primary Buy ~", min_value=1.0, max_value=500.0, value=32.0, step=1.0)
-    primary_tgt = c_p2.number_input("Primary Target ~", min_value=1.0, max_value=1000.0, value=100.0, step=5.0)
+    primary_buy = c_p1.number_input("Next/OTM Zone ~", min_value=1.0, max_value=500.0, value=32.0, step=1.0)
+    primary_tgt = c_p2.number_input("Next/OTM Target ~", min_value=1.0, max_value=1000.0, value=100.0, step=5.0)
     c_s1, c_s2 = st.columns(2)
-    sec_buy = c_s1.number_input("Secondary Buy ~", min_value=1.0, max_value=500.0, value=11.0, step=1.0)
-    sec_tgt = c_s2.number_input("Secondary Target ~", min_value=1.0, max_value=1000.0, value=50.0, step=5.0)
-    use_prem_filter = st.checkbox("Filter by Option LTP matching Buy Zone", value=False)
+    sec_buy = c_s1.number_input("ITM/Near Zone ~", min_value=1.0, max_value=500.0, value=11.0, step=1.0)
+    sec_tgt = c_s2.number_input("ITM/Near Target ~", min_value=1.0, max_value=1000.0, value=50.0, step=5.0)
+    use_prem_filter = st.checkbox("Filter by Option LTP matching Zone", value=False)
     prem_tol = st.number_input("LTP Zone Tolerance (±)", min_value=0.5, max_value=50.0, value=3.0, step=0.5)
 
     if st.button("Clear Alert Log"):
@@ -263,7 +263,7 @@ if step3_enabled:
             st.session_state.step3_last_seen_ids.add(al["id"])
             st.session_state.step3_alert_history.append(al)
 
-simple_card = build_simple_action_card(
+step4_card = build_step4_decision(
     spot_price=spot_price,
     atm_strike=atm_strike,
     step2=step2,
@@ -276,6 +276,8 @@ simple_card = build_simple_action_card(
     step=50,
     primary_buy_zone=primary_buy,
     secondary_buy_zone=sec_buy,
+    usdinr_bull_pct=usdinr_bull_pct,
+    crude_bull_pct=crude_bull_pct,
 )
 
 with col_right:
@@ -343,20 +345,6 @@ with col_right:
 
     st.markdown(
         f"""
-        <div class="step2-card" style="border-left: 5px solid {simple_card['color']};">
-            <div class="step2-title">Simple Signal</div>
-            <div style="font-size:1.2rem; font-weight:800; color:{simple_card['color']};">
-                {simple_card['action']} — {simple_card['confidence_pct']}% Match
-            </div>
-            <div style="font-size:0.83rem; margin-top:4px;"><b>Focus:</b> {simple_card['strike_hint']}</div>
-            <div style="font-size:0.79rem; opacity:0.88; margin-top:3px;"><b>Why:</b> {simple_card['reason']}</div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-    st.markdown(
-        f"""
         <div class="step2-card">
             <div class="step2-title">Net Zone Pressure &amp; Flow Accumulation</div>
             <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
@@ -401,7 +389,7 @@ with col_right:
     )
 
     if step3_enabled:
-        st.markdown('<div class="step2-title" style="margin-top:12px;">Step 3 · Active Wall Alerts</div>', unsafe_allow_html=True)
+        st.markdown('<div class="step2-title" style="margin-top:12px;">Step 3 · Opinion &amp; Rule Alerts</div>', unsafe_allow_html=True)
         if active_alerts:
             for al in active_alerts:
                 st.markdown(
@@ -415,7 +403,21 @@ with col_right:
                     unsafe_allow_html=True,
                 )
         else:
-            st.caption(f"No active alerts matching ≥ {alert_min_ratio:.2f}x within {alert_proximity_pts:.0f} pts.")
+            st.caption(f"No Step 3 opinion triggers matching ≥ {alert_min_ratio:.2f}x within {alert_proximity_pts:.0f} pts.")
+
+    st.markdown(
+        f"""
+        <div class="step2-card" style="border-left: 5px solid {step4_card['color']}; margin-top: 12px;">
+            <div class="step2-title">Step 4 · Easy Decision</div>
+            <div style="font-size:1.25rem; font-weight:800; color:{step4_card['color']};">
+                {step4_card['action']} — {step4_card['confidence_pct']}% Match
+            </div>
+            <div style="font-size:0.83rem; margin-top:4px;"><b>Focus:</b> {step4_card['strike_hint']}</div>
+            <div style="font-size:0.79rem; opacity:0.88; margin-top:3px;"><b>Why:</b> {step4_card['reason']}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
 with col_left:
     st.dataframe(style_dominance_table(display_df, meta_df), use_container_width=True, hide_index=True, height=430)
