@@ -78,7 +78,7 @@ def evaluate_wall_alerts(
 
     by_strike = {r["strike"]: r for r in parsed}
 
-    # Rule A: Solid CE Wall Overhead (Opinion: PE rejection + ~11 / ~32 zone ref)
+    # Rule A: Solid CE Wall Overhead
     for r in parsed:
         if (
             r["strike"] < atm_strike - step
@@ -128,7 +128,7 @@ def evaluate_wall_alerts(
             }
         )
 
-    # Rule B: Solid PE Wall Below (Opinion: CE bounce + ~11 / ~32 zone ref)
+    # Rule B: Solid PE Wall Below
     for r in parsed:
         if (
             r["strike"] > atm_strike + step
@@ -178,12 +178,16 @@ def evaluate_wall_alerts(
             }
         )
 
-    # Rule C: Macro Confluence (USD/INR + CRUDEOILM, Tailwind & Vice Versa)
+    # Rule C: Macro Confluence (Bias-only + Divergence/Squeeze guard)
     if enable_macro_alert and macro_context:
         fx = macro_context.get("usdinr")
         crude = macro_context.get("crude")
         fx_pct = getattr(fx, "change_pct", None)
         cr_pct = getattr(crude, "change_pct", None)
+        basis = (context_snapshot or {}).get("fut_basis_pts")
+        vix = (context_snapshot or {}).get("vix")
+        dte = (context_snapshot or {}).get("dte")
+
         if fx_pct is not None and cr_pct is not None:
             bull_fx = -abs(usdinr_bull_pct)
             bull_cr = -abs(crude_bull_pct)
@@ -193,29 +197,55 @@ def evaluate_wall_alerts(
             if fx_pct <= bull_fx and cr_pct <= bull_cr:
                 alerts.append(
                     {
-                        "id": f"MACRO_TAILWIND_{fx_pct:.2f}_{cr_pct:.2f}",
+                        "id": "MACRO_TAILWIND_BIAS",
                         "time": now_str,
-                        "direction": "MACRO TAILWIND (NIFTY UP BIAS)",
+                        "direction": "MACRO TAILWIND (BIAS ONLY — NOT ENTRY)",
                         "color": "#22c55e",
                         "strike": atm_strike,
                         "ratio_text": f"INR {fx_pct:+.2f}%",
                         "oi_text": f"CRUDEOILM {cr_pct:+.2f}%",
                         "dist_text": "Macro",
-                        "plan_text": f"USD/INR <= {bull_fx:.2f}% and CRUDEOILM <= {bull_cr:.2f}%",
+                        "plan_text": f"USD/INR <= {bull_fx:.2f}% & CRUDEOILM <= {bull_cr:.2f}%; confirm with spot/FUT.",
                     }
                 )
             elif fx_pct >= bear_fx and cr_pct >= bear_cr:
+                squeeze_flag = (
+                    (basis is not None and float(basis) >= 50.0)
+                    or (dte is not None and int(dte) == 0 and vix is not None and float(vix) < 15.0)
+                )
                 alerts.append(
                     {
-                        "id": f"MACRO_HEADWIND_{fx_pct:.2f}_{cr_pct:.2f}",
+                        "id": f"MACRO_HEADWIND_{'SQUEEZE' if squeeze_flag else 'BIAS'}",
                         "time": now_str,
-                        "direction": "MACRO HEADWIND (NIFTY DOWN BIAS)",
-                        "color": "#ef4444",
+                        "direction": (
+                            "MACRO HEADWIND + SQUEEZE RISK"
+                            if squeeze_flag
+                            else "MACRO HEADWIND (BIAS ONLY — NOT ENTRY)"
+                        ),
+                        "color": "#f59e0b" if squeeze_flag else "#ef4444",
                         "strike": atm_strike,
                         "ratio_text": f"INR {fx_pct:+.2f}%",
                         "oi_text": f"CRUDEOILM {cr_pct:+.2f}%",
                         "dist_text": "Macro",
-                        "plan_text": f"USD/INR >= {bear_fx:+.2f}% and CRUDEOILM >= {bear_cr:+.2f}%",
+                        "plan_text": (
+                            "INR & Crude bear Nifty, but FUT premium/low VIX warns of V-reversal & short covering."
+                            if squeeze_flag
+                            else f"USD/INR >= {bear_fx:+.2f}% & CRUDEOILM >= {bear_cr:.2f}%; avoid chasing."
+                        ),
+                    }
+                )
+            elif (fx_pct * cr_pct) < 0:
+                alerts.append(
+                    {
+                        "id": "MACRO_MIXED_DIVERGENCE",
+                        "time": now_str,
+                        "direction": "MACRO DIVERGENCE (CHOP WARNING)",
+                        "color": "#eab308",
+                        "strike": atm_strike,
+                        "ratio_text": f"INR {fx_pct:+.2f}%",
+                        "oi_text": f"CRUDEOILM {cr_pct:+.2f}%",
+                        "dist_text": "Macro",
+                        "plan_text": "INR and Crude disagree; cut size or stay flat.",
                     }
                 )
 
@@ -230,7 +260,7 @@ def evaluate_wall_alerts(
             side_txt = "PREMIUM" if float(basis) > 0 else "DISCOUNT"
             alerts.append(
                 {
-                    "id": f"FUT_BASIS_{int(round(float(basis) / 10))}",
+                    "id": f"FUT_BASIS_{side_txt}",
                     "time": now_str,
                     "direction": f"NIFTY FUT {side_txt} REGIME",
                     "color": "#38bdf8" if float(basis) > 0 else "#f59e0b",
@@ -238,13 +268,13 @@ def evaluate_wall_alerts(
                     "ratio_text": f"Basis {float(basis):+.1f} pts",
                     "oi_text": f"DTE {dte if dte is not None else '?'}",
                     "dist_text": regime or "FUT",
-                    "plan_text": "Confirm wall hold/break with futures momentum.",
+                    "plan_text": "Wide basis can fuel late-day covering; do not short blindly.",
                 }
             )
         if vix is not None and float(vix) >= 18.0:
             alerts.append(
                 {
-                    "id": f"VIX_SPIKE_{round(float(vix), 1)}",
+                    "id": "VIX_SPIKE_GUARD",
                     "time": now_str,
                     "direction": "HIGH VOLATILITY (VIX GUARD)",
                     "color": "#f59e0b",
