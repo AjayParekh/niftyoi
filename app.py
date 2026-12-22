@@ -7,9 +7,8 @@ from streamlit_autorefresh import st_autorefresh
 from context_signals import build_context_snapshot
 from data_fetcher import RAW_ACCESS_TOKEN, UpstoxFetchError, UpstoxNiftyFetcher
 from dominance_engine import build_dominance_table
-from step2_level_analyzer import analyze_spot_level_and_walls, analyze_zone_pressure
+from step2_level_analyzer import analyze_walls_only
 from step3_alert_engine import evaluate_wall_alerts
-from step4_simple_signal import build_step4_decision
 from upstox_macro_fetcher import INDIA_VIX_KEY, fetch_upstox_market_snapshot, get_nearest_nifty_future
 
 IST = pytz.timezone("Asia/Kolkata")
@@ -125,10 +124,9 @@ with st.sidebar:
     vix_key_input = st.text_input("India VIX Instrument Key", value=INDIA_VIX_KEY)
 
     st.markdown("---")
-    st.subheader("Step 2: Wall & Level Filter")
+    st.subheader("Step 2: Strong Wall Filter")
     solid_ratio_thr = st.number_input("Solid Wall Ratio (x)", min_value=3.0, max_value=15.0, value=5.0, step=0.25)
     min_wall_oi = st.number_input("Min Dominant OI for Valid Wall (Lakhs)", min_value=5.0, max_value=500.0, value=25.0, step=5.0)
-    flow_share_thr = st.number_input("Flow Share Trigger (%)", min_value=55.0, max_value=80.0, value=60.0, step=2.5)
 
     st.markdown("---")
     st.subheader("Step 3: Opinion & Rule Checks")
@@ -213,24 +211,13 @@ context_snap = build_context_snapshot(
     vix_value=vix_macro.price,
 )
 
-step2 = analyze_spot_level_and_walls(
+step2 = analyze_walls_only(
     spot_price=spot_price,
     option_chain_records=records,
     atm_strike=atm_strike,
     step=50,
     solid_ratio_thr=solid_ratio_thr,
-    watch_ratio_thr=3.50,
     min_wall_oi_lakhs=min_wall_oi,
-)
-
-zone_pressure = analyze_zone_pressure(
-    option_chain_records=records,
-    atm_strike=atm_strike,
-    step=50,
-    flow_share_threshold=flow_share_thr,
-    battle_ratio_threshold=1.50,
-    support_wall=step2["support_wall"],
-    resistance_wall=step2["resistance_wall"],
 )
 
 active_alerts = []
@@ -262,23 +249,6 @@ if step3_enabled:
         if al["id"] not in st.session_state.step3_last_seen_ids:
             st.session_state.step3_last_seen_ids.add(al["id"])
             st.session_state.step3_alert_history.append(al)
-
-step4_card = build_step4_decision(
-    spot_price=spot_price,
-    atm_strike=atm_strike,
-    step2=step2,
-    zone_pressure=zone_pressure,
-    active_alerts=active_alerts,
-    macro_ctx=macro_ctx,
-    context_snap=context_snap,
-    wall_ratio_trigger=alert_min_ratio,
-    max_distance_pts=max(alert_proximity_pts * 3.0, 120.0),
-    step=50,
-    primary_buy_zone=primary_buy,
-    secondary_buy_zone=sec_buy,
-    usdinr_bull_pct=usdinr_bull_pct,
-    crude_bull_pct=crude_bull_pct,
-)
 
 with col_right:
     n_color = "#16a34a" if (nifty_macro.change or 0) >= 0 else "#ef4444"
@@ -343,46 +313,31 @@ with col_right:
         unsafe_allow_html=True,
     )
 
-    st.markdown(
-        f"""
-        <div class="step2-card">
-            <div class="step2-title">Net Zone Pressure &amp; Flow Accumulation</div>
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-                <span style="font-size:0.98rem; font-weight:800; color:{zone_pressure['color']};">{zone_pressure['regime']} ({zone_pressure['bar_pct']:.1f}%)</span>
-                <span class="nowrap-tag" style="font-size:0.75rem; opacity:0.75;">Trig ≥ {flow_share_thr:.0f}%</span>
-            </div>
-            <div style="background:rgba(128,128,128,0.22); border-radius:999px; height:7px; margin:7px 0 9px 0; overflow:hidden;">
-                <div style="width:{min(max(zone_pressure['bar_pct'], 0.0), 100.0):.1f}%; height:100%; background:{zone_pressure['color']};"></div>
-            </div>
-            <div style="font-size:0.83rem; line-height:1.55;">
-                <div>• <b>Ladder Flow (11 Strikes):</b> PE ΔOI {zone_pressure['ladder_pe']:+.1f}L vs CE ΔOI {zone_pressure['ladder_ce']:+.1f}L (<span class="nowrap-tag">{zone_pressure['ladder_ratio_text']}</span>)</div>
-                <div>• <b>Battle Zone (ATM ± 1):</b> PE ΔOI {zone_pressure['battle_pe']:+.1f}L vs CE ΔOI {zone_pressure['battle_ce']:+.1f}L (<span class="nowrap-tag">{zone_pressure['battle_ratio_text']}</span>)</div>
-                <div style="font-size:0.78rem; opacity:0.8;">• <b>Flow Note:</b> {zone_pressure['unwind_note']}</div>
-                <div>• <b>Verdict:</b> <b>{zone_pressure['verdict']}</b> — {zone_pressure['note']}</div>
-            </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
     sup = step2["support_wall"]
     res = step2["resistance_wall"]
-    sup_text = f"{sup['strike']:,} ({sup['ratio']:.2f}x PE · {sup['pe_oi']:.1f}L{zone_pressure['support_delta_note']})" if sup else f"None ≥ {min_wall_oi:.0f}L"
-    res_text = f"{res['strike']:,} ({res['ratio']:.2f}x CE · {res['ce_oi']:.1f}L{zone_pressure['resistance_delta_note']})" if res else f"None ≥ {min_wall_oi:.0f}L"
+    sup_text = (
+        f"{sup['strike']:,} ({sup['ratio']:.2f}x PE · {sup['pe_oi']:.1f}L · Δ{sup['chg_oi']:+.1f}L · {sup['state']})"
+        if sup
+        else f"None ≥ {min_wall_oi:.0f}L"
+    )
+    res_text = (
+        f"{res['strike']:,} ({res['ratio']:.2f}x CE · {res['ce_oi']:.1f}L · Δ{res['chg_oi']:+.1f}L · {res['state']})"
+        if res
+        else f"None ≥ {min_wall_oi:.0f}L"
+    )
 
     st.markdown(
         f"""
         <div class="step2-card">
-            <div class="step2-title">Step 2 · Spot-Level Bias &amp; Reversal Walls</div>
+            <div class="step2-title">Step 2 · Strong Walls &amp; State</div>
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
-                <span style="font-size:1.05rem; font-weight:800; color:{step2['bias_color']};">{step2['bias_label']} ({step2['bias_score']:+.1f})</span>
+                <span style="font-size:1.05rem; font-weight:800; color:{step2['bias_color']};">{step2['bias_label']}</span>
                 <span class="nowrap-tag" style="font-size:0.78rem; opacity:0.75;">Min OI: {min_wall_oi:.0f}L</span>
             </div>
             <div style="margin-top:8px; font-size:0.86rem; line-height:1.55;">
                 <div>🟢 <b>Support Wall:</b> {sup_text}</div>
                 <div>🔴 <b>Resistance Wall:</b> {res_text}</div>
             </div>
-            <div style="margin-top:7px; font-size:0.8rem; opacity:0.85;">📌 {step2['action_note']}</div>
         </div>
         """,
         unsafe_allow_html=True,
@@ -406,14 +361,10 @@ with col_right:
             st.caption(f"No Step 3 opinion triggers matching ≥ {alert_min_ratio:.2f}x within {alert_proximity_pts:.0f} pts.")
 
     st.markdown(
-        f"""
-        <div class="step2-card" style="border-left: 5px solid {step4_card['color']}; margin-top: 12px;">
-            <div class="step2-title">Step 4 · Easy Decision</div>
-            <div style="font-size:1.25rem; font-weight:800; color:{step4_card['color']};">
-                {step4_card['action']} — {step4_card['confidence_pct']}% Match
-            </div>
-            <div style="font-size:0.83rem; margin-top:4px;"><b>Focus:</b> {step4_card['strike_hint']}</div>
-            <div style="font-size:0.79rem; opacity:0.88; margin-top:3px;"><b>Why:</b> {step4_card['reason']}</div>
+        """
+        <div class="step2-card" style="margin-top: 12px; opacity: 0.75;">
+            <div class="step2-title">Step 4 · Decision Engine</div>
+            <div style="font-size:1.05rem; font-weight:700;">N/A — Paused for discipline &amp; tuning</div>
         </div>
         """,
         unsafe_allow_html=True,
