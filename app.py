@@ -24,19 +24,26 @@ st.markdown(
     <style>
         .block-container { max-width: 1440px; padding-top: 0.85rem; padding-bottom: 1.2rem; }
         .header-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 0.25rem; }
-        .title-text { font-size: 1.2rem; font-weight: 800; letter-spacing: 0.03em; margin: 0; }
+        .title-text { font-size: 1.2rem; font-weight: 800; letter-spacing: 0.03em; margin: 0; color: #111827; }
         .live-badge { background-color: rgba(22, 163, 74, 0.18); color: #15803d; border: 1px solid rgba(21, 128, 61, 0.35); font-size: 0.78rem; font-weight: 700; padding: 0.22rem 0.65rem; border-radius: 999px; white-space: nowrap; }
-        .spot-price { font-size: 2.15rem; font-weight: 800; color: #16a34a; line-height: 1.1; margin: 0.15rem 0 0.15rem 0; }
-        .spot-delta { font-size: 0.92rem; font-weight: 700; margin-bottom: 0.35rem; }
-        .meta-line { font-size: 0.8rem; opacity: 0.8; margin-bottom: 0.6rem; }
+        .spot-price { font-size: 2.15rem; font-weight: 800; color: #15803d; line-height: 1.1; margin: 0.15rem 0 0.15rem 0; }
+        .spot-delta { font-size: 0.92rem; font-weight: 700; margin-bottom: 0.35rem; color: #374151; }
+        .meta-line { font-size: 0.8rem; color: #4b5563; margin-bottom: 0.6rem; }
         .macro-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 0.55rem; }
-        .macro-card { background-color: rgba(128, 128, 128, 0.07); border: 1px solid rgba(128, 128, 128, 0.22); border-radius: 10px; padding: 8px 10px; }
-        .macro-label { font-size: 0.72rem; opacity: 0.75; font-weight: 700; }
-        .macro-val { font-size: 0.98rem; font-weight: 800; margin-top: 2px; }
-        .step2-card { background-color: rgba(128, 128, 128, 0.07); border: 1px solid rgba(128, 128, 128, 0.22); border-radius: 12px; padding: 12px 14px; margin-top: 0.4rem; }
-        .step2-title { font-size: 0.76rem; font-weight: 700; letter-spacing: 0.04em; opacity: 0.8; text-transform: uppercase; margin-bottom: 4px; }
-        .alert-card { background-color: rgba(128, 128, 128, 0.07); border: 1px solid rgba(128, 128, 128, 0.22); border-left-width: 4px; border-radius: 10px; padding: 10px 12px; margin-top: 0.5rem; font-size: 0.84rem; }
+        .macro-card { background-color: #f9fafb; border: 1px solid #d1d5db; border-radius: 10px; padding: 8px 10px; color: #111827; }
+        .macro-label { font-size: 0.72rem; color: #4b5563; font-weight: 700; }
+        .macro-val { font-size: 0.98rem; font-weight: 800; margin-top: 2px; color: #111827; }
+        .macro-sub { font-size: 0.75rem; color: #374151; }
+        .step2-card { background-color: #f9fafb; border: 1px solid #d1d5db; border-radius: 12px; padding: 12px 14px; margin-top: 0.4rem; color: #111827; }
+        .step2-title { font-size: 0.76rem; font-weight: 700; letter-spacing: 0.04em; color: #374151; text-transform: uppercase; margin-bottom: 4px; }
+        .alert-card { background-color: #ffffff; border: 1px solid #d1d5db; border-left-width: 4px; border-radius: 10px; padding: 10px 12px; margin-top: 0.5rem; font-size: 0.84rem; color: #111827; }
         .nowrap-tag { white-space: nowrap; }
+        @media (max-width: 768px) {
+            .block-container { padding-top: 0.55rem; padding-left: 0.65rem; padding-right: 0.65rem; }
+            .spot-price { font-size: 1.7rem; }
+            .macro-grid { grid-template-columns: 1fr; }
+            .title-text { font-size: 1.02rem; }
+        }
     </style>
     """,
     unsafe_allow_html=True,
@@ -81,11 +88,11 @@ def get_cached_upstox_snapshot(
 
 def _dom_color_css(side: str, strength: str) -> str:
     if side == "Balanced" or strength in ("Neutral", "N/A", "Both Unwinding") or side == "Invalid":
-        return "color: #9ca3af; font-weight: 600;"
+        return "color: #6b7280; font-weight: 600;"
     if side == "PE":
-        return "color: #22c55e; font-weight: 700;"
+        return "color: #15803d; font-weight: 700;"
     if side == "CE":
-        return "color: #ef4444; font-weight: 700;"
+        return "color: #b91c1c; font-weight: 700;"
     return "font-weight: 600;"
 
 
@@ -93,7 +100,7 @@ def style_dominance_table(df, meta_df):
     def style_row(row):
         meta = meta_df.iloc[row.name]
         is_atm = bool(meta["is_atm"])
-        atm_bg = "background-color: rgba(250, 204, 21, 0.18); font-weight: 700;"
+        atm_bg = "background-color: rgba(250, 204, 21, 0.22); font-weight: 700;"
         base_style = atm_bg if is_atm else ""
         styles = [base_style] * len(row)
         oi_css = _dom_color_css(meta["dominant_side"], meta["strength"])
@@ -111,6 +118,8 @@ if "step3_alert_history" not in st.session_state:
     st.session_state.step3_alert_history = []
 if "step3_last_seen_ids" not in st.session_state:
     st.session_state.step3_last_seen_ids = set()
+if "last_valid_deltas" not in st.session_state:
+    st.session_state.last_valid_deltas = {}
 
 with st.sidebar:
     st.subheader("Step 1: Refresh & Token")
@@ -201,6 +210,22 @@ crude_macro = macro_ctx["crude"]
 vix_macro = macro_ctx["vix"]
 fut_basis_pts = macro_ctx["fut_basis_pts"]
 
+
+def _resolve_delta(key: str, snap):
+    chg, pct = snap.change, snap.change_pct
+    if chg is not None and pct is not None and not (chg == 0 and pct == 0):
+        st.session_state.last_valid_deltas[key] = (chg, pct, False)
+        return chg, pct, False
+    cached = st.session_state.last_valid_deltas.get(key)
+    if cached:
+        return cached[0], cached[1], True
+    return chg, pct, False
+
+
+n_chg, n_pct, n_stale = _resolve_delta("nifty", nifty_macro)
+fut_chg, fut_pct, fut_stale = _resolve_delta("fut", nifty_fut_macro)
+vix_chg, vix_pct, vix_stale = _resolve_delta("vix", vix_macro)
+
 context_snap = build_context_snapshot(
     expiry_str=selected_expiry,
     spot_price=spot_price,
@@ -251,29 +276,29 @@ if step3_enabled:
             st.session_state.step3_alert_history.append(al)
 
 with col_right:
-    n_color = "#16a34a" if (nifty_macro.change or 0) >= 0 else "#ef4444"
-    if nifty_macro.change is not None and nifty_macro.change_pct is not None:
-        delta_html = f'<div class="spot-delta" style="color:{n_color};">{nifty_macro.change:+.2f} ({nifty_macro.change_pct:+.2f}%)</div>'
+    n_color = "#15803d" if (n_chg or 0) >= 0 else "#b91c1c"
+    if n_chg is not None and n_pct is not None:
+        stale_tag = " (last)" if n_stale else ""
+        delta_html = f'<div class="spot-delta" style="color:{n_color};">{n_chg:+.2f} ({n_pct:+.2f}%){stale_tag}</div>'
     else:
-        delta_html = '<div class="spot-delta" style="opacity:0.7;">Change: N/A</div>'
+        delta_html = '<div class="spot-delta">Change: N/A</div>'
 
-    def _fmt_card(snap, invert_color=False):
+    def _fmt_card(snap, chg, pct, is_stale, invert_color=False):
         if snap.price is None:
-            return "N/A", "#9ca3af", ""
-        c_pct = snap.change_pct
-        if c_pct is None:
-            color = "#e5e7eb"
+            return "N/A", "#4b5563", ""
+        if pct is None:
+            color = "#111827"
         elif invert_color:
-            color = "#22c55e" if c_pct < 0 else ("#ef4444" if c_pct > 0 else "#e5e7eb")
+            color = "#15803d" if pct < 0 else ("#b91c1c" if pct > 0 else "#111827")
         else:
-            color = "#22c55e" if c_pct > 0 else ("#ef4444" if c_pct < 0 else "#e5e7eb")
-        sub = f"{snap.change:+.2f} ({c_pct:+.2f}%)" if (snap.change is not None and c_pct is not None) else ""
+            color = "#15803d" if pct > 0 else ("#b91c1c" if pct < 0 else "#111827")
+        sub = f"{chg:+.2f} ({pct:+.2f}%){' · last' if is_stale else ''}" if (chg is not None and pct is not None) else ""
         return f"{snap.price:,.2f}", color, sub
 
-    fut_val, fut_col, fut_sub = _fmt_card(nifty_fut_macro)
-    fx_val, fx_col, fx_sub = _fmt_card(fx_macro, invert_color=True)
-    cr_val, cr_col, cr_sub = _fmt_card(crude_macro, invert_color=True)
-    vix_val, vix_col, vix_sub = _fmt_card(vix_macro, invert_color=True)
+    fut_val, fut_col, fut_sub = _fmt_card(nifty_fut_macro, fut_chg, fut_pct, fut_stale)
+    fx_val, fx_col, fx_sub = _fmt_card(fx_macro, fx_macro.change, fx_macro.change_pct, False, invert_color=True)
+    cr_val, cr_col, cr_sub = _fmt_card(crude_macro, crude_macro.change, crude_macro.change_pct, False, invert_color=True)
+    vix_val, vix_col, vix_sub = _fmt_card(vix_macro, vix_chg, vix_pct, vix_stale, invert_color=True)
 
     basis_txt = f"{fut_basis_pts:+.1f} pts" if fut_basis_pts is not None else "N/A"
     fut_oi_txt = f"{nifty_fut_macro.oi / 100_000:.2f}L" if nifty_fut_macro.oi is not None else "N/A"
@@ -291,22 +316,22 @@ with col_right:
             <div class="macro-card">
                 <div class="macro-label">{nifty_fut_macro.label}</div>
                 <div class="macro-val" style="color:{fut_col};">{fut_val}</div>
-                <div style="font-size:0.75rem; opacity:0.8;">{fut_sub} · OI {fut_oi_txt}</div>
+                <div class="macro-sub">{fut_sub} · OI {fut_oi_txt}</div>
             </div>
             <div class="macro-card">
                 <div class="macro-label">{crude_macro.label}</div>
                 <div class="macro-val" style="color:{cr_col};">{cr_val}</div>
-                <div style="font-size:0.75rem; opacity:0.8;">{cr_sub}</div>
+                <div class="macro-sub">{cr_sub}</div>
             </div>
             <div class="macro-card">
                 <div class="macro-label">{fx_macro.label}</div>
                 <div class="macro-val" style="color:{fx_col};">{fx_val}</div>
-                <div style="font-size:0.75rem; opacity:0.8;">{fx_sub or 'Fallback'}</div>
+                <div class="macro-sub">{fx_sub or 'Fallback'}</div>
             </div>
             <div class="macro-card">
                 <div class="macro-label">{vix_macro.label}</div>
                 <div class="macro-val" style="color:{vix_col};">{vix_val}</div>
-                <div style="font-size:0.75rem; opacity:0.8;">{vix_sub or 'Upstox VIX'}</div>
+                <div class="macro-sub">{vix_sub or 'Upstox VIX'}</div>
             </div>
         </div>
         """,
@@ -332,7 +357,7 @@ with col_right:
             <div class="step2-title">Step 2 · Strong Walls &amp; State</div>
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
                 <span style="font-size:1.05rem; font-weight:800; color:{step2['bias_color']};">{step2['bias_label']}</span>
-                <span class="nowrap-tag" style="font-size:0.78rem; opacity:0.75;">Min OI: {min_wall_oi:.0f}L</span>
+                <span class="nowrap-tag" style="font-size:0.78rem; color:#4b5563;">Min OI: {min_wall_oi:.0f}L</span>
             </div>
             <div style="margin-top:8px; font-size:0.86rem; line-height:1.55;">
                 <div>🟢 <b>Support Wall:</b> {sup_text}</div>
@@ -351,8 +376,8 @@ with col_right:
                     f"""
                     <div class="alert-card" style="border-left-color:{al['color']};">
                         <div style="font-weight:800; color:{al['color']};">{al['direction']} @ {al['strike']:,} ({al['ratio_text']} · {al['oi_text']})</div>
-                        <div style="margin-top:3px; opacity:0.85;">Distance: <b>{al['dist_text']}</b> · {al['time']}</div>
-                        <div style="margin-top:4px; font-size:0.8rem; opacity:0.9;">{al['plan_text']}</div>
+                        <div style="margin-top:3px; color:#374151;">Distance: <b>{al['dist_text']}</b> · {al['time']}</div>
+                        <div style="margin-top:4px; font-size:0.8rem; color:#111827;">{al['plan_text']}</div>
                     </div>
                     """,
                     unsafe_allow_html=True,
@@ -362,7 +387,7 @@ with col_right:
 
     st.markdown(
         """
-        <div class="step2-card" style="margin-top: 12px; opacity: 0.75;">
+        <div class="step2-card" style="margin-top: 12px; opacity: 0.85;">
             <div class="step2-title">Step 4 · Decision Engine</div>
             <div style="font-size:1.05rem; font-weight:700;">N/A — Paused for discipline &amp; tuning</div>
         </div>
