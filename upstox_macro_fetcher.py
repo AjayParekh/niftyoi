@@ -71,6 +71,7 @@ def get_nearest_nifty_future(timeout: int = 30) -> Optional[Dict]:
 
 
 def _parse_quote_item(item: Dict) -> Dict[str, Optional[float]]:
+    """Use Upstox net_change directly (matching Nifty Ecosystem reference)."""
     ltp = item.get("last_price")
     if ltp is None:
         return {
@@ -83,24 +84,24 @@ def _parse_quote_item(item: Dict) -> Dict[str, Optional[float]]:
         }
 
     price_f = float(ltp)
+    net_chg = item.get("net_change")
     ohlc = item.get("ohlc") or {}
     prev_raw = (
         ohlc.get("close")
         if ohlc.get("close") is not None
         else (item.get("prev_close") if item.get("prev_close") is not None else item.get("previous_close"))
     )
-    net_chg = item.get("net_change")
 
-    if prev_raw is not None and float(prev_raw) != 0:
+    if net_chg is not None:
+        chg_f = float(net_chg)
+        prev_f = price_f - chg_f
+        pct_f = (chg_f / max(prev_f, 1.0)) * 100.0
+    elif prev_raw is not None and float(prev_raw) != 0:
         prev_f = float(prev_raw)
         chg_f = price_f - prev_f
         pct_f = (chg_f / prev_f) * 100.0
-    elif net_chg is not None and float(net_chg) != 0:
-        chg_f = float(net_chg)
-        prev_f = price_f - chg_f
-        pct_f = (chg_f / prev_f * 100.0) if prev_f else 0.0
     else:
-        chg_f, pct_f, prev_f = None, None, (float(prev_raw) if prev_raw is not None else None)
+        chg_f, pct_f, prev_f = None, None, None
 
     oi_f = float(item["oi"]) if item.get("oi") is not None else None
     vol_f = float(item["volume"]) if item.get("volume") is not None else None
@@ -146,11 +147,11 @@ def fetch_upstox_quotes_batch(token: str, keys: List[str]) -> Dict[str, Dict]:
     return by_key
 
 
-def _fetch_yahoo_chart_delta(ticker: str) -> Optional[Dict[str, float]]:
-    """Fetch previous close & change from Yahoo chart API as a post-close delta fallback."""
+def _fetch_yahoo_usdinr_fallback() -> UpstoxQuote:
+    """Restore USDINR=X quote only when no Upstox USD/INR key returns data."""
     try:
         resp = requests.get(
-            f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}",
+            "https://query1.finance.yahoo.com/v8/finance/chart/USDINR=X",
             params={"interval": "1d", "range": "5d"},
             headers={"User-Agent": "Mozilla/5.0"},
             timeout=6,
@@ -158,35 +159,24 @@ def _fetch_yahoo_chart_delta(ticker: str) -> Optional[Dict[str, float]]:
         resp.raise_for_status()
         result = ((resp.json().get("chart") or {}).get("result") or [None])[0]
         if not result:
-            return None
+            return UpstoxQuote("USD/INR", "USD/INR", None, None, None, None)
+
         meta = result.get("meta") or {}
         price = meta.get("regularMarketPrice")
         prev = meta.get("chartPreviousClose") or meta.get("previousClose")
-        if price is None or prev is None or float(prev) == 0:
-            return None
+        if price is None:
+            return UpstoxQuote("USD/INR", "USD/INR", None, None, None, None)
+
         price_f = float(price)
-        prev_f = float(prev)
-        chg = price_f - prev_f
-        pct = (chg / prev_f) * 100.0
-        return {"price": price_f, "change": chg, "change_pct": pct, "prev_close": prev_f}
+        if prev is not None and float(prev) != 0:
+            prev_f = float(prev)
+            chg = price_f - prev_f
+            pct = (chg / prev_f) * 100.0
+        else:
+            chg, pct, prev_f = None, None, None
+        return UpstoxQuote("USD/INR", "USD/INR", "USDINR=X", price_f, chg, pct, prev_close=prev_f)
     except Exception:
-        return None
-
-
-def _fetch_yahoo_usdinr_fallback() -> UpstoxQuote:
-    """Restore previous USDINR=X quote only when no Upstox USD/INR key returns data."""
-    y = _fetch_yahoo_chart_delta("USDINR=X")
-    if not y:
         return UpstoxQuote("USD/INR", "USD/INR", None, None, None, None)
-    return UpstoxQuote(
-        "USD/INR",
-        "USD/INR",
-        "USDINR=X",
-        y["price"],
-        y["change"],
-        y["change_pct"],
-        prev_close=y["prev_close"],
-    )
 
 
 def fetch_upstox_market_snapshot(
@@ -211,26 +201,14 @@ def fetch_upstox_market_snapshot(
     quotes_map = fetch_upstox_quotes_batch(token, batch_keys)
 
     spot_parsed = _parse_quote_item(quotes_map.get(NIFTY_SPOT_KEY) or {})
-    spot_price = spot_parsed["price"] if spot_parsed["price"] is not None else nifty_spot_fallback
-    spot_chg = spot_parsed["change"]
-    spot_pct = spot_parsed["change_pct"]
-    spot_prev = spot_parsed["prev_close"]
-
-    if spot_chg is None or spot_pct is None or (spot_chg == 0 and spot_pct == 0):
-        y_nifty = _fetch_yahoo_chart_delta("%5ENSEI")
-        if y_nifty and y_nifty["change"] != 0:
-            spot_chg = y_nifty["change"]
-            spot_pct = y_nifty["change_pct"]
-            spot_prev = y_nifty["prev_close"]
-
     nifty_spot = UpstoxQuote(
         symbol="NIFTY",
         label="NIFTY 50",
         instrument_key=NIFTY_SPOT_KEY,
-        price=spot_price,
-        change=spot_chg,
-        change_pct=spot_pct,
-        prev_close=spot_prev,
+        price=spot_parsed["price"] if spot_parsed["price"] is not None else nifty_spot_fallback,
+        change=spot_parsed["change"],
+        change_pct=spot_parsed["change_pct"],
+        prev_close=spot_parsed["prev_close"],
     )
 
     if fut_key and quotes_map.get(fut_key):
@@ -289,23 +267,14 @@ def fetch_upstox_market_snapshot(
 
     if vix_instrument_key and quotes_map.get(vix_instrument_key):
         vp = _parse_quote_item(quotes_map[vix_instrument_key])
-        vix_chg = vp["change"]
-        vix_pct = vp["change_pct"]
-        vix_prev = vp["prev_close"]
-        if vix_chg is None or vix_pct is None or (vix_chg == 0 and vix_pct == 0):
-            y_vix = _fetch_yahoo_chart_delta("%5EINDIAVIX")
-            if y_vix and y_vix["change"] != 0:
-                vix_chg = y_vix["change"]
-                vix_pct = y_vix["change_pct"]
-                vix_prev = y_vix["prev_close"]
         vix = UpstoxQuote(
             symbol="INDIA VIX",
             label="INDIA VIX",
             instrument_key=vix_instrument_key,
             price=vp["price"],
-            change=vix_chg,
-            change_pct=vix_pct,
-            prev_close=vix_prev,
+            change=vp["change"],
+            change_pct=vp["change_pct"],
+            prev_close=vp["prev_close"],
         )
     else:
         vix = UpstoxQuote("INDIA VIX", "INDIA VIX", vix_instrument_key, None, None, None)
